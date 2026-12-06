@@ -84,6 +84,25 @@ CadFlow 是面向**程序化建模与几何驱动智能体**的 CAD SDK。CadFlo
   </tr>
 </table>
 
+### 船舶螺旋桨与航空发动机叶片
+
+展示船舶螺旋桨装配体与航空发动机叶轮的旋转视图和拆解细节。点击动图预览可打开完整分辨率的 MP4 视频。
+
+<table>
+  <tr>
+    <th width="50%">船舶螺旋桨</th>
+    <th width="50%">航空发动机叶轮</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller.gif" width="100%" alt="船舶螺旋桨：旋转展示桨叶、轮毂和拆分的内部组件"></a></td>
+    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades.gif" width="100%" alt="航空发动机叶轮：叶片阵列的正反面视图及中心组件拆解展示"></a></td>
+  </tr>
+  <tr>
+    <td>展示桨叶、轮毂及内部组件。<br><a href="docs/assets/readme/marine-propeller.mp4">▶ 完整视频 · 26 秒 · 1080p</a></td>
+    <td>展示叶片阵列、轮盘及中心组件。<br><a href="docs/assets/readme/aero-engine-blades.mp4">▶ 完整视频 · 26 秒 · 1080p</a></td>
+  </tr>
+</table>
+
 ### CadFlow Studio · 手机编辑工作流
 
 在独立的 CadFlow Studio 应用中，通过 pi 和 GPT-6 实际操作：选择手机零部件、修改后盖颜色、调整摄像头装饰环的金属度与粗糙度、设置后盖透明度、查看内部组件，并将修改结果与原始模型并排对比。

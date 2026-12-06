@@ -103,6 +103,25 @@ Rotating and exploded views of a marine propeller assembly and an aero-engine bl
   </tr>
 </table>
 
+### Robot anatomy and industrial lighting
+
+Rotating, exploded, and reassembly views of robot components and three industrial light fixtures. Click either animated preview to open the full MP4.
+
+<table>
+  <tr>
+    <th width="50%">Robot anatomy</th>
+    <th width="50%">Industrial lighting</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/assets/readme/robot-anatomy.mp4"><img src="docs/assets/readme/robot-anatomy-preview.gif" width="480" alt="Robot components: face structure, hand and foot joints, with rotating, exploded, and reassembly views"></a></td>
+    <td align="center"><a href="docs/assets/readme/industrial-lighting.mp4"><img src="docs/assets/readme/industrial-lighting-preview.gif" width="480" alt="Three industrial light fixtures in rotating, exploded, and reassembly views"></a></td>
+  </tr>
+  <tr>
+    <td>Face structure and articulated hand and foot assemblies.<br><a href="docs/assets/readme/robot-anatomy.mp4">▶ Full video · 4 s</a></td>
+    <td>Three light fixtures with component and assembly views.<br><a href="docs/assets/readme/industrial-lighting.mp4">▶ Full video · 4 s</a></td>
+  </tr>
+</table>
+
 ### CadFlow Studio · Phone editing workflow
 
 A recorded workflow in the separate CadFlow Studio app, using pi and GPT-6: select phone components, change the rear-cover color, adjust camera-ring metallicity and roughness, make the rear cover transparent, inspect internal components, and compare the result with the original model.

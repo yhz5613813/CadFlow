@@ -101,6 +101,28 @@ Original-video SHA-256 hashes:
 - `marine-propeller.mp4`: `e211596f3577f620de49b643ae93b817dd6f350c95e3e5704f6b8f809cd6d8c5`
 - `aero-engine-blades.mp4`: `906c3639a8703da91a68ecdcbe15ab59a023ebc51dd3fa912944c6ab800dc389`
 
+## Robot anatomy and industrial lighting
+
+Added on 2026-12-06 from the author's completed cloud CadFlow projects.
+The models were constructed with CadFlow and rendered and animated in Blender.
+The original videos show rotation, component separation, and reassembly on a
+light-gray background, with silver, dark-metal, and brass finishes.
+
+| Model | Full video | Animated preview | Duration |
+| --- | --- | --- | --- |
+| Robot anatomy | [MP4](robot-anatomy.mp4) | [GIF](robot-anatomy-preview.gif) | 4 s |
+| Industrial lighting | [MP4](industrial-lighting.mp4) | [GIF](industrial-lighting-preview.gif) | 4 s |
+
+Both MP4 files retain their original 960 × 600 resolution and 24 fps timing.
+The GIF previews preserve the complete four-second sequence at the original
+speed, 432 × 270, and 8 fps. The robot video shows the facial framework and
+hand-and-foot joints; the lighting video shows three industrial fixtures.
+
+Original-video SHA-256 hashes:
+
+- `robot-anatomy.mp4`: `498847aa17f84ff3a45ff0254a078b34e1d04dc3e9b68f5bf230d19cb0d837ce`
+- `industrial-lighting.mp4`: `6b095fb5904e5d616f0890722ca8a77534b085cbb21e432ec55167c11daef3ea`
+
 ## CadFlow Studio phone workflow
 
 Recorded on 2026-09-14 in the separate CadFlow Studio application using the pi

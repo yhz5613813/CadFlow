@@ -63,12 +63,6 @@
 
 CadFlow 是面向**程序化建模与几何驱动智能体**的 CAD SDK。CadFlow 不是 Text-to-3D 模型，也不是 LLM 应用。它是这些系统下方的确定性 Agentic CAD Infra：Python 程序或智能体描述建模意图，CadFlow 构建并测量几何，将可操作的事实反馈给调用方。
 
-<p align="center">
-  <img src="docs/assets/readme/cadflow-hero.svg" width="100%" alt="CadFlow 总览：外部应用与 CAD 智能体通过 Python 程序调用原生几何能力，接收结构化反馈，输出 CAD 交换文件、平面 DXF 轮廓、预览和便携式状态；中央展示真实两级行星减速器的拆解视图。">
-</p>
-
-中央模型由[两级行星减速器示例](examples/16_compact_two_stage_planetary_reducer/)生成。拆解位置和配色仅用于展示，原始装配状态不变。图稿来源与可编辑文件见[配图说明](docs/assets/readme/README.md)。
-
 <a id="demo-videos"></a>
 
 ## 🎬 视频演示
@@ -147,12 +141,6 @@ with cad.Model() as model:
 
 `cadflow.Model` 管理原生 Session，返回的每个 `cadflow.Shape` 都归属于该 Session。应用代码无需接触 OpenCascade 对象，即可查询、验证、三角化或导出最终 Shape。
 
-<p align="center">
-  <img src="docs/assets/readme/cadflow-geometry-feedback.svg" width="100%" alt="快速开始中的底板与圆柱通孔切除结果，附可执行 Python 程序和真实原生检查数据：体积 31,095.22 立方毫米、7 个面、15 条边、10 个顶点、1 个实体。">
-</p>
-
-这次本地运行以毫米为设计单位。图中的几何事实用于展示检查接口，基础验证不等同于可制造性认证。
-
 根据工作流选择合适的 API 层：
 
 | API | 适用场景 |
@@ -180,14 +168,6 @@ with cad.Model() as model:
 | 结构化产物 | Model JSON、严格重放、Schema 验证，以及包含可渲染几何和结构化元数据的便携式 Scene 归档 |
 
 几何密集型操作正逐步迁移到原生 C++ Session。约束、装配、语义、诊断、序列化和其他结构化数据工作流则有意保留在 Python：将它们迁移到 ABI 另一侧只会增加复杂度，并不能消除几何计算瓶颈。
-
-### 使用 CadFlow 构建的示例
-
-<p align="center">
-  <img src="docs/assets/readme/cadflow-examples.svg" width="100%" alt="CadFlow 真实示例渲染：带加强筋的安装支架、拆解展示的两级行星减速器，以及组合构造的陶瓷杯。">
-</p>
-
-可查看对应源码：[安装支架](examples/cadflow_complex_mounting_bracket.py)、[行星减速器](examples/16_compact_two_stage_planetary_reducer/)和[陶瓷杯](examples/cadflow_ceramic_cup.py)。这些是可复现的几何示例，不是 LLM 生成能力评测；杯子是多实体造型组合。
 
 <a id="class-a-surfaces"></a>
 

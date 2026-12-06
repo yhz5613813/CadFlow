@@ -86,11 +86,12 @@ relationships: `船舶螺旋桨_无字幕_1080p` and `航空发动机叶轮_无�
 
 | Model | Full video | Animated preview | Duration |
 | --- | --- | --- | --- |
-| Marine propeller | [MP4](marine-propeller.mp4) | [GIF](marine-propeller.gif) | 26 s |
-| Aero-engine blade rotor | [MP4](aero-engine-blades.mp4) | [GIF](aero-engine-blades.gif) | 26 s |
+| Marine propeller | [MP4](marine-propeller.mp4) | [GIF](marine-propeller-preview.gif) | 26 s |
+| Aero-engine blade rotor | [MP4](aero-engine-blades.mp4) | [GIF](aero-engine-blades-preview.gif) | 26 s |
 
 Both MP4 files are 1920 × 1080 H.264 at 30 fps, without audio or captions.
-The looping GIF previews preserve the full timeline at 640 × 360 and 8 fps.
+The lightweight looping GIF previews show the full sequence at 3× speed,
+480 × 270, and 6 fps. The linked MP4 files retain the original timing.
 The propeller video shows the blades, hub, and separated internal components;
 the engine video shows the blade array from both sides and the central
 components in an exploded view.

@@ -94,8 +94,8 @@ CadFlow 是面向**程序化建模与几何驱动智能体**的 CAD SDK。CadFlo
     <th width="50%">航空发动机叶轮</th>
   </tr>
   <tr>
-    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller.gif" width="100%" alt="船舶螺旋桨：旋转展示桨叶、轮毂和拆分的内部组件"></a></td>
-    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades.gif" width="100%" alt="航空发动机叶轮：叶片阵列的正反面视图及中心组件拆解展示"></a></td>
+    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller-preview.gif" width="480" alt="船舶螺旋桨：旋转展示桨叶、轮毂和拆分的内部组件"></a></td>
+    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades-preview.gif" width="480" alt="航空发动机叶轮：叶片阵列的正反面视图及中心组件拆解展示"></a></td>
   </tr>
   <tr>
     <td>展示桨叶、轮毂及内部组件。<br><a href="docs/assets/readme/marine-propeller.mp4">▶ 完整视频 · 26 秒 · 1080p</a></td>

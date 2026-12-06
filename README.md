@@ -94,8 +94,8 @@ Rotating and exploded views of a marine propeller assembly and an aero-engine bl
     <th width="50%">Aero-engine blade rotor</th>
   </tr>
   <tr>
-    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller.gif" width="100%" alt="Marine propeller: rotating views of the blades, hub, and separated internal components"></a></td>
-    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades.gif" width="100%" alt="Aero-engine blade rotor: front and rear views of the blade array, with an exploded view of the central components"></a></td>
+    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller-preview.gif" width="480" alt="Marine propeller: rotating views of the blades, hub, and separated internal components"></a></td>
+    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades-preview.gif" width="480" alt="Aero-engine blade rotor: front and rear views of the blade array, with an exploded view of the central components"></a></td>
   </tr>
   <tr>
     <td>Propeller blades, hub, and internal components.<br><a href="docs/assets/readme/marine-propeller.mp4">▶ Full video · 26 s · 1080p</a></td>

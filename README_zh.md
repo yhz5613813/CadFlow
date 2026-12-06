@@ -103,6 +103,25 @@ CadFlow 是面向**程序化建模与几何驱动智能体**的 CAD SDK。CadFlo
   </tr>
 </table>
 
+### 机器人结构与工业灯具
+
+展示机器人部件和三款工业灯具的旋转、分解与回装过程。点击动图预览可打开完整 MP4 视频。
+
+<table>
+  <tr>
+    <th width="50%">机器人结构</th>
+    <th width="50%">工业灯具</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/assets/readme/robot-anatomy.mp4"><img src="docs/assets/readme/robot-anatomy-preview.gif" width="480" alt="机器人面部骨架、手足关节的旋转、分解与回装演示"></a></td>
+    <td align="center"><a href="docs/assets/readme/industrial-lighting.mp4"><img src="docs/assets/readme/industrial-lighting-preview.gif" width="480" alt="三款工业灯具的旋转、分解与回装演示"></a></td>
+  </tr>
+  <tr>
+    <td>展示面部骨架与手足关节装配结构。<br><a href="docs/assets/readme/robot-anatomy.mp4">▶ 完整视频 · 4 秒</a></td>
+    <td>展示三款灯具的部件与装配细节。<br><a href="docs/assets/readme/industrial-lighting.mp4">▶ 完整视频 · 4 秒</a></td>
+  </tr>
+</table>
+
 ### CadFlow Studio · 手机编辑工作流
 
 在独立的 CadFlow Studio 应用中，通过 pi 和 GPT-6 实际操作：选择手机零部件、修改后盖颜色、调整摄像头装饰环的金属度与粗糙度、设置后盖透明度、查看内部组件，并将修改结果与原始模型并排对比。

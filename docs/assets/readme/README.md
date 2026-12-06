@@ -77,6 +77,29 @@ poses; the phone video shows the exterior, internal layout, exploded view,
 and motherboard details. These are model demonstrations, not manufacturing
 or numerical-simulation validation.
 
+## Marine propeller and aero-engine blades
+
+Added on 2026-12-06 from the author's existing presentation media. The original
+MP4 files were extracted unchanged from slide 5 of the local presentation
+`宙年演变-路演简版-10页-32比9-含论文与零件展示.pptx`, using its named video
+relationships: `船舶螺旋桨_无字幕_1080p` and `航空发动机叶轮_无字幕_1080p`.
+
+| Model | Full video | Animated preview | Duration |
+| --- | --- | --- | --- |
+| Marine propeller | [MP4](marine-propeller.mp4) | [GIF](marine-propeller.gif) | 26 s |
+| Aero-engine blade rotor | [MP4](aero-engine-blades.mp4) | [GIF](aero-engine-blades.gif) | 26 s |
+
+Both MP4 files are 1920 × 1080 H.264 at 30 fps, without audio or captions.
+The looping GIF previews preserve the full timeline at 640 × 360 and 8 fps.
+The propeller video shows the blades, hub, and separated internal components;
+the engine video shows the blade array from both sides and the central
+components in an exploded view.
+
+Original-video SHA-256 hashes:
+
+- `marine-propeller.mp4`: `e211596f3577f620de49b643ae93b817dd6f350c95e3e5704f6b8f809cd6d8c5`
+- `aero-engine-blades.mp4`: `906c3639a8703da91a68ecdcbe15ab59a023ebc51dd3fa912944c6ab800dc389`
+
 ## CadFlow Studio phone workflow
 
 Recorded on 2026-09-14 in the separate CadFlow Studio application using the pi

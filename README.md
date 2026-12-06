@@ -84,6 +84,25 @@ Two models built locally with CadFlow: a dexterous robotic hand and a smartphone
   </tr>
 </table>
 
+### Marine propeller and aero-engine blades
+
+Rotating and exploded views of a marine propeller assembly and an aero-engine blade rotor. Click either animated preview to open the full-resolution MP4.
+
+<table>
+  <tr>
+    <th width="50%">Marine propeller</th>
+    <th width="50%">Aero-engine blade rotor</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/assets/readme/marine-propeller.mp4"><img src="docs/assets/readme/marine-propeller.gif" width="100%" alt="Marine propeller: rotating views of the blades, hub, and separated internal components"></a></td>
+    <td align="center"><a href="docs/assets/readme/aero-engine-blades.mp4"><img src="docs/assets/readme/aero-engine-blades.gif" width="100%" alt="Aero-engine blade rotor: front and rear views of the blade array, with an exploded view of the central components"></a></td>
+  </tr>
+  <tr>
+    <td>Propeller blades, hub, and internal components.<br><a href="docs/assets/readme/marine-propeller.mp4">▶ Full video · 26 s · 1080p</a></td>
+    <td>Blade array, rotor disk, and central components.<br><a href="docs/assets/readme/aero-engine-blades.mp4">▶ Full video · 26 s · 1080p</a></td>
+  </tr>
+</table>
+
 ### CadFlow Studio · Phone editing workflow
 
 A recorded workflow in the separate CadFlow Studio app, using pi and GPT-6: select phone components, change the rear-cover color, adjust camera-ring metallicity and roughness, make the rear cover transparent, inspect internal components, and compare the result with the original model.

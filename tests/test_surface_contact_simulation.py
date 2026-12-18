@@ -102,6 +102,21 @@ def test_native_face_and_pair_metrics_are_solver_neutral() -> None:
 
 
 @requires_occt
+def test_spherical_pole_metrics_respect_reversed_inner_wall() -> None:
+    with cad.Model() as model:
+        shell = model.cut(model.sphere(120), model.sphere(118))
+        lid = model.intersect(shell, model.translate(model.box(260, 260, 130), -130, -130, 0))
+        faces = [face.surface_metrics() for face in model.faces(lid)]
+        spheres = sorted((f for f in faces if f["surface_geometry"] == "sphere"),
+                         key=lambda f: f["area"], reverse=True)
+        assert len(spheres) == 2
+        for face, radius, sign in zip(spheres, (120, 118), (1, -1)):
+            assert face["normal"] == pytest.approx((0, 0, sign), abs=1e-8)
+            assert face["mean_curvature"] == pytest.approx(-sign / radius)
+            assert face["gaussian_curvature"] == pytest.approx(1 / radius**2)
+
+
+@requires_occt
 def test_native_curved_surface_reports_curvature() -> None:
     with cad.Model() as model:
         cylinder = model.cylinder(5.0, 10.0)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union, cast
 
 import numpy as np
 
@@ -680,17 +680,11 @@ class Sketch(TaggedMixin, TopoMixein):
             return self._wire_from_edge_loop(profile_payload)
         raise ValueError(f"Unsupported sketch profile kind '{profile_payload['kind']}'")
 
-    def _wire_from_edge_loop(self, profile_payload: Mapping[str, Any]) -> Wire:
-        """Build a wire from a mixed-edge profile (line + arc + bspline)."""
-        from OCP.TopoDS import TopoDS
-
-        from cadflow._engine.geometry.operations import (
-            make_line_redge,
-            make_spline_redge,
-            make_three_point_arc_redge,
-            make_wire_from_edges_rwire,
-        )
-
+    def _solved_loop_curves(
+        self, profile_payload: Mapping[str, Any], *,
+        line: Callable[..., Any], arc: Callable[..., Any], bspline: Callable[..., Any],
+    ) -> Iterable[Tuple[str, bool, Any]]:
+        """Use the same solved world coordinates and exact curves in both frontends."""
         entity_ids = profile_payload["entity_ids"]
         reversed_edges = profile_payload.get("reversed", [False] * len(entity_ids))
         result: SketchSolveResult = profile_payload["solve_result"]
@@ -699,13 +693,11 @@ class Sketch(TaggedMixin, TopoMixein):
         for pid, pt in result.solved_points.items():
             point_map[pid] = self._point3(pt)
 
-        edges: List[Edge] = []
-        entity_edges: List[Tuple[str, Any]] = []
         for eid, reverse_edge in zip(entity_ids, reversed_edges):
             entity = self.entities[eid]
             if entity.kind == "line":
                 start_id, end_id = str(entity.data["start"]), str(entity.data["end"])
-                edge = make_line_redge(point_map[start_id], point_map[end_id])
+                edge = line(point_map[start_id], point_map[end_id])
             elif entity.kind == "arc":
                 start_id = str(entity.data["start"])
                 end_id = str(entity.data["end"])
@@ -734,7 +726,7 @@ class Sketch(TaggedMixin, TopoMixein):
                         cp[1] + start_radius * math.sin(middle_angle),
                     )
                 )
-                edge = make_three_point_arc_redge(
+                edge = arc(
                     point_map[start_id],
                     middle,
                     point_map[end_id],
@@ -745,7 +737,7 @@ class Sketch(TaggedMixin, TopoMixein):
                     for point in result.solved_entities[eid]["control_points"]
                 ]
                 cps_3d = [self._point3(point) for point in solved_poles]
-                edge = make_spline_redge(
+                edge = bspline(
                     control_points=cps_3d,
                     degree=int(entity.data["degree"]),
                     knots=entity.data["knots"],
@@ -755,6 +747,25 @@ class Sketch(TaggedMixin, TopoMixein):
                 )
             else:
                 raise ValueError(f"Unsupported edge kind '{entity.kind}' in edge_loop profile")
+            yield eid, reverse_edge, edge
+
+    def _wire_from_edge_loop(self, profile_payload: Mapping[str, Any]) -> Wire:
+        """Build a wire from a mixed-edge profile (line + arc + bspline)."""
+        from OCP.TopoDS import TopoDS
+
+        from cadflow._engine.geometry.operations import (
+            make_line_redge,
+            make_spline_redge,
+            make_three_point_arc_redge,
+            make_wire_from_edges_rwire,
+        )
+
+        edges: List[Edge] = []
+        entity_edges: List[Tuple[str, Any]] = []
+        for eid, reverse_edge, edge in self._solved_loop_curves(
+            profile_payload, line=make_line_redge, arc=make_three_point_arc_redge,
+            bspline=make_spline_redge,
+        ):
             if reverse_edge:
                 edge = Edge(TopoDS.Edge_s(edge.wrapped.Reversed()))
             edges.append(edge)

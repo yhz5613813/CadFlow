@@ -147,21 +147,9 @@ class SketchDocument:
         return _ops.make_wire_from_sketch_rwire(self._engine, **options)
 
     def to_native_face(self, model: Any, *, profile: int | str = 0, **options: Any):
-        """Lower a single circle or polygon profile through ``cad.Model``.
-
-        Rich curves remain available through ``to_face``.  Keeping this
-        lowering explicit prevents compatibility OCP objects from crossing the
-        opaque native-handle boundary.
-        """
+        """Lower one closed profile, preserving arcs and B-splines in the target session."""
         result = self.inspect(**options)
-        profiles = self._engine._profiles_from_solution(result)
-        if isinstance(profile, int):
-            selected = profiles[int(profile)]
-        else:
-            try:
-                selected = next(item for item in profiles if item["id"] == profile)
-            except StopIteration as error:
-                raise ValueError(f"unknown sketch profile: {profile}") from error
+        selected = self._engine._profile_payload(profile, solve_result=result)
         if selected["kind"] == "circle":
             wire = model.circle_profile(
                 selected["radius"],
@@ -173,11 +161,16 @@ class SketchDocument:
             for entity_id in selected["entity_ids"]
         ):
             wire = model.polyline(selected["points"], closed=True)
-        else:
-            raise ValueError(
-                "native lowering currently supports circle and line-loop profiles; "
-                "use to_face() for arc/B-spline profiles"
+        elif selected["kind"] == "edge_loop":
+            # The native wire builder orients connected curves. Do not resample
+            # arcs, apply the workplane twice, or pass compatibility handles.
+            curves = self._engine._solved_loop_curves(
+                selected, line=lambda a, b: model.polyline((a, b)),
+                arc=model.arc, bspline=model.bspline,
             )
+            wire = model.closed_wire([curve for _, _, curve in curves])
+        else:
+            raise ValueError(f"Unsupported sketch profile kind '{selected['kind']}'")
         return model.face(wire)
 
     # Keep the full established constraint vocabulary without duplicating it.

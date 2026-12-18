@@ -10,6 +10,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -19,6 +20,7 @@
 #include <TColgp_HArray1OfPnt.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
@@ -268,6 +270,39 @@ ShapeId make_helix(
     }
     return make_interpolated_curve(
         session, points.data(), points.size() / 3, false, 1e-7);
+}
+
+ShapeId make_closed_wire(core::Session& session, const ShapeId* curves, std::size_t count) {
+    if (!curves || !count) {
+        throw std::invalid_argument("closed wire requires at least one curve");
+    }
+#ifdef CADFLOW_WITH_OCCT
+    BRepBuilderAPI_MakeWire builder;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& curve = core::get_shape(session, curves[i]).native;
+        if (curve.IsNull() || curve.ShapeType() != TopAbs_WIRE) {
+            throw std::invalid_argument("closed wire inputs must be curves or wires");
+        }
+        // MakeWire orients each edge to the connected end. Reversing the
+        // traversal must not replace a circular arc with its complement.
+        builder.Add(TopoDS::Wire(curve));
+        if (!builder.IsDone()) {
+            throw std::invalid_argument("closed wire curves are disconnected");
+        }
+    }
+    const TopoDS_Wire wire = builder.Wire();
+    if (!wire.Closed() || !BRepCheck_Analyzer(wire).IsValid()) {
+        throw std::invalid_argument("curves do not form a valid closed wire");
+    }
+    Shape output {Shape::Kind::Wire};
+    output.inputs.assign(curves, curves + count);
+    output.closed = true;
+    output.native = wire;
+    return core::store(session, std::move(output));
+#else
+    (void)session;
+    throw std::runtime_error("closed wire construction requires the OCCT native backend");
+#endif
 }
 
 ShapeId make_face(core::Session& session, ShapeId wire_id) {

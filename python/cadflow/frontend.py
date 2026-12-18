@@ -281,6 +281,12 @@ class Model:
             self.session.helix(pitch, height, radius, center, direction),
         )
 
+    def closed_wire(self, curves: Sequence[Shape]) -> Shape:
+        """Join connected curves into one exact loop, without sampling them."""
+        curves = tuple(curves)
+        self._same_model(*curves)
+        return Shape(self.session, self.session.closed_wire([curve._handle for curve in curves]))
+
     def face(self, wire: Shape) -> Shape:
         self._same_model(wire)
         return Shape(self.session, self.session.face(wire._handle))
@@ -626,7 +632,7 @@ class Model:
             "native_operations": sorted(
                 operation for operation in (
                 "box", "cylinder", "sphere", "cone", "polyline", "circle_profile",
-                    "arc", "interpolate", "helix", "face", "bspline", "extrude", "revolve",
+                    "arc", "interpolate", "helix", "closed_wire", "face", "bspline", "extrude", "revolve",
                     "loft", "sweep", "fillet", "chamfer", "shell", "cut", "union",
                     "twisted_sweep", "ruled_surface", "filling_surface", "gordon_surface",
                     "sew", "shell_to_solid", "intersect", "translate", "rotate", "mirror", "scale",
@@ -722,6 +728,8 @@ class Model:
             self.session.close()
 
     def _same_model(self, *shapes: Shape) -> None:
+        if any(not isinstance(shape, Shape) for shape in shapes):
+            raise TypeError("expected cad.Shape; use sketch.to_native_face(model) for native features")
         if any(shape._session is not self.session for shape in shapes):
             raise ValueError("all shapes must belong to this Model")
 

@@ -40,6 +40,8 @@ core::ShapeId make_helix(
     double dx,
     double dy,
     double dz);
+core::ShapeId make_closed_wire(
+    core::Session& session, const core::ShapeId* curves, std::size_t count);
 core::ShapeId make_face(core::Session& session, core::ShapeId wire);
 
 }  // namespace cadflow::kernel

@@ -1,6 +1,6 @@
 ---
 name: cadflow-model-part
-description: Build, inspect, validate, and export a mechanical CAD part with CadFlow's public Python API. Use for dimensioned solids, sketches, profiles, holes, pockets, bosses, lofts, sweeps, blends, chamfers, transforms, and single-part STEP/STL deliverables. Do not use for static cloth or flexible-shell meshes; use cadflow-flexible-model instead.
+description: Build, inspect, validate, and export a mechanical CAD part or an open BREP surface with CadFlow's public Python API. Use for sketches, dimensioned solids, domes, revolutions, lofts, sweeps, point-grid fitting, freeform surfaces, blends, and STEP/STL deliverables. For static cloth or flexible-shell meshes use cadflow-flexible-model instead.
 ---
 
 # CadFlow Part Modeling
@@ -48,6 +48,18 @@ signature or operation boundary matters.
   overwriting every feature.
 - Keep a requested single part as one `Solid`; never hide a failed boolean by
   returning an arbitrary component of a compound.
+- A smooth rotational wall is one feature, not a set of annular parts.
+  Use a closed meridian with true arcs or splines and revolve it once, or
+  subtract concentric spheres and trim for a spherical cap. Never replace
+  smooth curves with sampled chords or stacked cones. Check the exported
+  surface types, not just solid count. See `examples/cadflow_domed_lid.py`.
+- For a freeform patch, distinguish measured samples (`fit_surface`) from
+  control points (`bezier_surface`). Neither creates a solid. For a part with
+  thickness, construct and verify a closed body; for an open patch check
+  area, boundaries and shape, not positive volume.
+- Before meshing or previewing a fit, check its scale and sample between
+  data sites. `validate().ok` alone cannot detect a runaway fit. See the
+  point-grid checks in `references/public-api.md`.
 - Query faces/edges before indexed fillet, chamfer, or shell selections.
   Topology indices can change after any topology-changing operation.
 - A circular `fillet` is only G1 (curvature jumps to 1/R). When the request
@@ -91,9 +103,10 @@ For replayable workflows, see `references/public-api.md` for the
 
 ## Failure handling
 
-- A native-library error is an environment/build issue until geometry checks
-  prove otherwise. Report the exact command and error; do not bypass it with
-  private imports.
+- Distinguish a missing native library from a rejected fit. For a fit error,
+  keep the original grid, units, degree bounds and tolerance. Check row
+  order, duplicate rows/columns and degenerate spans. Do not silently relax
+  accuracy, resample the data or substitute a faceted model.
 - For a failed boolean, inspect body/tool bounds, overlap, orientation, and
   validity before changing dimensions.
 - For a failed feature, reduce the selection and radius only as a documented

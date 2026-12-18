@@ -200,6 +200,8 @@ CADFLOW_API unsigned long long cadflow_interpolate(
 CADFLOW_API unsigned long long cadflow_helix(
     cad_session_t session, double pitch, double height, double radius,
     double cx, double cy, double cz, double dx, double dy, double dz);
+CADFLOW_API unsigned long long cadflow_closed_wire(
+    cad_session_t session, const unsigned long long *curves, size_t count);
 CADFLOW_API unsigned long long cadflow_face(
     cad_session_t session, unsigned long long wire);
 CADFLOW_API unsigned long long cadflow_bezier_surface(

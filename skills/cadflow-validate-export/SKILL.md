@@ -44,7 +44,7 @@ the package gate.
 - Do not call a static mesh watertight merely because it renders; inspect edge
   multiplicities and triangle orientation.
 
-## Rigid-shape gate
+## Closed-solid gate
 
 ```python
 assert final_shape.validate().to_dict()["ok"]
@@ -59,6 +59,20 @@ Query expected dimensions and tolerances explicitly. A valid shape with the
 wrong dimensions is a failed deliverable.
 
 ## Surface-quality gate
+
+An open BREP patch may have zero solids and zero span along an axis. Check
+its expected face and free-boundary counts, finite positive area and design
+envelope instead of applying the closed-solid gate. For a smooth turned wall,
+check the STEP carrier types and sections, not just the number of bodies:
+fusing many rings can still leave a stepped wall.
+
+For fitted grids, **before tessellation**, compare bounds and a bounded set
+of `face.curvature_samples()` positions to the design, including between
+input sites. Stop on non-finite values or implausible excursions. Report the
+maximum site error and tolerance only when point correspondence or distances
+are known; equal UV steps are not generally the original grid parameters.
+Check the reopened STEP separately. A single face has no joins to certify:
+zero gaps on zero checked edges is not evidence of G2 smoothness.
 
 For freeform or styled surfaces, and whenever smoothness is part of the
 request, measure it instead of judging a render:

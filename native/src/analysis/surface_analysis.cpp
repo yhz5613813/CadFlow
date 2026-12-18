@@ -995,7 +995,7 @@ std::string face_pair_continuity_json(
             const bool shared = edge_a.IsSame(edge_b);
             if (!shared) {
                 const BRepAdaptor_Curve curve_b(edge_b);
-                int near = 0;
+                int nearby_probes = 0;
                 constexpr int probes = 9;
                 for (int probe = 0; probe < probes; ++probe) {
                     const double t = curve_a.FirstParameter()
@@ -1004,10 +1004,10 @@ std::string face_pair_continuity_json(
                     double distance = 0.0;
                     closest_curve_parameter(curve_b, curve_a.Value(t), distance);
                     if (distance <= overlap) {
-                        ++near;
+                        ++nearby_probes;
                     }
                 }
-                if (near < 2) {
+                if (nearby_probes < 2) {
                     continue;
                 }
             }

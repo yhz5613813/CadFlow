@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.GeomAbs import (
     GeomAbs_BSplineCurve,
@@ -1050,6 +1051,10 @@ def _curve_geometry(edge: Edge) -> dict[str, Any]:
         return {"type": "line", "origin": [value.Location().X(), value.Location().Y(), value.Location().Z()], "direction": [value.Direction().X(), value.Direction().Y(), value.Direction().Z()]}
     if kind == GeomAbs_Circle:
         value = adaptor.Circle()
+        # A revolved tip can have a topological pole but no geometric circle.
+        # Preserve its edge identity, not an invalid radius-zero circle.
+        if BRep_Tool.Degenerated_s(edge.wrapped):
+            return {"type": "other_curve", "engine_type": "degenerate_circle"}
         return {"type": "circle", "center": [value.Location().X(), value.Location().Y(), value.Location().Z()], "normal": [value.Axis().Direction().X(), value.Axis().Direction().Y(), value.Axis().Direction().Z()], "x_direction": [value.XAxis().Direction().X(), value.XAxis().Direction().Y(), value.XAxis().Direction().Z()], "radius": value.Radius()}
     if kind == GeomAbs_Ellipse:
         value = adaptor.Ellipse()

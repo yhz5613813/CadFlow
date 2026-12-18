@@ -191,6 +191,15 @@ unsigned long long cadflow_helix(
     });
 }
 
+unsigned long long cadflow_closed_wire(
+    cad_session_t handle, const unsigned long long* curves, size_t count) {
+    return cadflow::core::guarded([&] {
+        return with_session(handle, [&](Session& session) {
+            return cadflow::kernel::make_closed_wire(session, curves, count);
+        });
+    });
+}
+
 unsigned long long cadflow_face(cad_session_t handle, unsigned long long wire) {
     return cadflow::core::guarded([&] {
         return with_session(handle, [&](Session& session) {

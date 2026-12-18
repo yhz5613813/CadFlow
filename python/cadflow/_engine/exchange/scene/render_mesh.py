@@ -7,6 +7,7 @@ import struct
 from dataclasses import dataclass
 from typing import Iterable, Sequence
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.GCPnts import GCPnts_TangentialDeflection
 from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
@@ -278,6 +279,13 @@ def _edge_block(
     linear_tolerance: float,
     angular_tolerance: float,
 ) -> CanonicalEdgeBlock:
+    # Pole edges have no 3-D extent. Sampling their parametric circle may
+    # otherwise emit tiny nonzero segments due to floating point roundoff.
+    if BRep_Tool.Degenerated_s(edge):
+        return CanonicalEdgeBlock(
+            entity_id=entity_id, render_key=hashlib.sha256(b"\x02").digest(),
+            block_bytes=b"", position_keys=(), positions=(), segments=(),
+        )
     prepared = TopoDS.Edge_s(_prepare_shape(edge, force_forward=True))
     adaptor = BRepAdaptor_Curve(prepared)
     try:

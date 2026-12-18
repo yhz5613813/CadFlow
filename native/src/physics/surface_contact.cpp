@@ -26,6 +26,7 @@
 #include <TopoDS_Face.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Sphere.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
 #endif
@@ -142,6 +143,24 @@ void normal_and_curvature(
     gp_Vec duv;
     surface.D2(u, v, point, du, dv, duu, dvv, duv);
     gp_Vec cross = du.Crossed(dv);
+    // At a sphere's poles the longitude derivative vanishes, not the
+    // geometric normal. Use the exact oriented sphere, including inner walls.
+    if (surface.GetType() == GeomAbs_Sphere) {
+        const gp_Sphere sphere = surface.Sphere();
+        const double sign = (sphere.Direct() != (face.Orientation() == TopAbs_REVERSED))
+            ? 1.0 : -1.0;
+        const gp_Dir normal(gp_Vec(sphere.Location(), point));
+        output.normal[0] = sign * normal.X();
+        output.normal[1] = sign * normal.Y();
+        output.normal[2] = sign * normal.Z();
+        const double curvature = -sign / sphere.Radius();
+        output.mean_curvature = curvature;
+        output.gaussian_curvature = curvature * curvature;
+        output.principal_curvature_min = curvature;
+        output.principal_curvature_max = curvature;
+        output.surface_geometry = CADFLOW_SURFACE_SPHERE;
+        return;
+    }
     if (cross.SquareMagnitude() <= 1.0e-18) {
         throw std::runtime_error("surface face normal is undefined");
     }
@@ -216,7 +235,7 @@ cad_surface_face_metrics_t measure_surface_face(const TopoDS_Shape& shape) {
     normal_and_curvature(face, centroid, output);
 
     Bnd_Box box;
-    BRepBndLib::Add(face, box, true);
+    BRepBndLib::AddOptimal(face, box, false, false);
     box.Get(
         output.bbox[0], output.bbox[1], output.bbox[2],
         output.bbox[3], output.bbox[4], output.bbox[5]);

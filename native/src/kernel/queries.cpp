@@ -323,7 +323,13 @@ Box3 bounding_box(const core::Session& session, ShapeId id) {
     const Shape& shape = core::get_shape(session, id);
 #ifdef CADFLOW_WITH_OCCT
     Bnd_Box native_box;
-    BRepBndLib::Add(shape.native, native_box, true);
+    // For unmeshed spline faces Add may report the control hull, and after
+    // meshing it may report a different box. Measure the actual surface.
+    if (shape.native.ShapeType() == TopAbs_FACE || shape.native.ShapeType() == TopAbs_SHELL) {
+        BRepBndLib::AddOptimal(shape.native, native_box, false, false);
+    } else {
+        BRepBndLib::Add(shape.native, native_box, true);
+    }
     Box3 output;
     native_box.Get(
         output.min[0],

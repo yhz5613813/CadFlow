@@ -214,6 +214,7 @@ def _configure(lib: C.CDLL) -> None:
         "cadflow_arc": [handle, C.POINTER(f64)],
         "cadflow_interpolate": [handle, C.POINTER(f64), C.c_size_t, C.c_int, f64],
         "cadflow_helix": [handle, f64, f64, f64, f64, f64, f64, f64, f64, f64],
+        "cadflow_closed_wire": [handle, C.POINTER(u64), C.c_size_t],
         "cadflow_face": [handle, u64],
         "cadflow_bezier_surface": [
             handle, C.POINTER(f64), C.c_size_t, C.c_size_t, C.POINTER(f64)
@@ -294,7 +295,7 @@ def _configure(lib: C.CDLL) -> None:
         "cadflow_box", "cadflow_cylinder", "cadflow_sphere", "cadflow_cone",
         "cadflow_import_step",
         "cadflow_import_brep", "cadflow_import_stl",
-        "cadflow_polyline", "cadflow_circle_profile", "cadflow_face",
+        "cadflow_polyline", "cadflow_circle_profile", "cadflow_closed_wire", "cadflow_face",
         "cadflow_bezier_surface", "cadflow_fit_surface",
         "cadflow_arc", "cadflow_interpolate",
         "cadflow_helix",
@@ -506,6 +507,11 @@ class NativeSession:
                 *map(float, direction),
             )
         )
+
+    def closed_wire(self, curves: Sequence[ShapeHandle]) -> ShapeHandle:
+        self._ensure_open()
+        values, count = _u64_array([self._id(curve) for curve in curves], "closed wire curves")
+        return self._handle(self._lib.cadflow_closed_wire(self._raw, values, count))
 
     def face(self, wire: ShapeHandle) -> ShapeHandle:
         return self._handle(self._lib.cadflow_face(self._raw, self._id(wire)))

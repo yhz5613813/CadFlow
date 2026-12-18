@@ -21,6 +21,64 @@ Common constructors include `box`, `cylinder`, `sphere`, `cone`, `polyline`,
 `fit_surface`. Use `model.workplane(...).sketch(...)` for constrained planar
 profiles.
 
+`model.closed_wire(curves)` joins connected `model.arc`, `model.bspline`
+and `model.polyline` curves from this session, rejecting open loops.
+`sketch.to_native_face(model)` also preserves mixed line/arc/spline profiles.
+Use this native face, not `sketch.to_face()`, with `model.revolve`.
+
+For a smooth dome, revolve a closed meridian once (see
+`examples/cadflow_domed_lid.py`) or clip a concentric sphere difference:
+
+```python
+r, wall = 120.0, 2.0  # example only; 0 < wall < r
+shell = model.cut(model.sphere(r), model.sphere(r - wall))
+upper = model.translate(model.box(2*r + 2, 2*r + 2, r + 1), -r - 1, -r - 1, 0)
+lid = model.intersect(shell, upper)
+```
+
+For this unadorned half-shell expect one solid, two spherical faces and
+one planar rim. Model real hardware separately, not construction rings.
+
+## Point-grid fitting
+
+Use `model.fit_surface(points, tolerance=tol, degree_min=3, degree_max=8)`
+for an ordered rectangular grid of finite XYZ samples, not an unordered
+point cloud. Adjacent rows and columns must follow the same directions.
+For known sections use a smooth loft; for an explicit control net use
+`model.bezier_surface(points)` instead. Its interior poles are not samples.
+
+The OCCT backend checks the fit and can retry with tensor interpolation
+within the degree bounds. Do not force a cubic or raise `tol` just because
+a fit failed. Preserve the first failing input and report the error.
+
+Before `mesh()`, `curvature_mesh()`, GLB, STL or rendering, compare finite
+bounds, area and intermediate samples with the intended dimensions. Check
+position as well as span. A smooth extremum can fall between samples; point
+tolerance is not a bound on the difference between two bounding boxes.
+
+For a single **known uniform-UV** patch, use the corresponding surface
+points to bound the point-to-surface distances. Example for a modest grid:
+
+```python
+import math
+
+def check_uniform_fit(face, points, tol):
+    rows, cols = len(points), len(points[0])
+    samples = face.curvature_samples(rows, cols)
+    errors = [math.dist(sample["point"], p)
+              for sample, p in zip(samples, (p for row in points for p in row), strict=True)]
+    if not all(math.isfinite(d) and d <= tol for d in errors):
+        raise ValueError("Check UV correspondence and fit tolerance before meshing")
+    return max(errors)
+```
+
+Equal UV increments do **not** generally follow nonuniform input spacing.
+Use known site parameters or a verified distance query in that case. If
+correspondence is unknown, report the residual as unverified. Separately
+inspect a denser, bounded UV grid for excursions between sites. Reopen the
+STEP and check the intended boundaries, dimensions, area and surface type;
+only reuse the same UV test if the parameterization was preserved.
+
 ## Features and transforms
 
 ```python

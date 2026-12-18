@@ -229,6 +229,19 @@ def test_sphere_entity_uses_kernel_axis_directions():
     }
 
 
+def test_revolved_tip_is_not_exported_as_a_zero_radius_circle():
+    solid = cad.make_cone_rsolid(bottom_radius=8, top_radius=0, height=3)
+    package = cad.compile_scene(
+        scene_id="tip",
+        roots=(cad.SceneRoot(root_id="main", value=solid),),
+        source=_manual_source(),
+    )
+    document = parse_canonical_json(package.blobs[package.manifest["entity_assets"][0]["uri"]])
+    edges = [e for e in document["entities"] if e["kind"] == "edge"]
+    assert any(e["render_status"] == "degenerate" for e in edges)
+    assert [e["geometry"]["radius"] for e in edges if e["geometry"]["type"] == "circle"] == [8]
+
+
 def test_repeated_part_occurrences_reuse_definition_and_assets():
     part = cad.make_part_rpart(
         part_id="block",

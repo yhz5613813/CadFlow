@@ -8,6 +8,7 @@ Python engine.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any, Sequence
 
 from .native import NativeSession, ShapeHandle
@@ -185,7 +186,7 @@ class Shape:
         diagnostics: list[Diagnostic] = []
         try:
             values = (*self.bbox, self.volume, self.area)
-            if not all(float(value) == float(value) for value in values):
+            if not all(isfinite(float(value)) for value in values):
                 diagnostics.append(Diagnostic("error", "shape.non_finite", "Shape contains a non-finite measurement."))
             solids = int(self.topology.get("solids", 0))
             if self.kind not in {"wire", "face", "surface"} and solids != 1:
@@ -281,6 +282,12 @@ class Model:
             self.session.helix(pitch, height, radius, center, direction),
         )
 
+    def closed_wire(self, curves: Sequence[Shape]) -> Shape:
+        """Join connected curves into one exact loop, without sampling them."""
+        curves = tuple(curves)
+        self._same_model(*curves)
+        return Shape(self.session, self.session.closed_wire([curve._handle for curve in curves]))
+
     def face(self, wire: Shape) -> Shape:
         self._same_model(wire)
         return Shape(self.session, self.session.face(wire._handle))
@@ -304,6 +311,13 @@ class Model:
         degree_min: int = 3,
         degree_max: int = 8,
     ) -> Shape:
+        """Fit a rectangular grid within the requested 3D point tolerance.
+
+        The OCCT backend checks the fitted points and samples between them.
+        If approximation is unstable it tries tensor-product interpolation
+        within the degree bounds, or raises NativeError rather than relaxing
+        the tolerance. Unevenly spaced grids may have nonuniform UV sites.
+        """
         return Shape(
             self.session,
             self.session.fit_surface(
@@ -626,7 +640,7 @@ class Model:
             "native_operations": sorted(
                 operation for operation in (
                 "box", "cylinder", "sphere", "cone", "polyline", "circle_profile",
-                    "arc", "interpolate", "helix", "face", "bspline", "extrude", "revolve",
+                    "arc", "interpolate", "helix", "closed_wire", "face", "bspline", "extrude", "revolve",
                     "loft", "sweep", "fillet", "chamfer", "shell", "cut", "union",
                     "twisted_sweep", "ruled_surface", "filling_surface", "gordon_surface",
                     "sew", "shell_to_solid", "intersect", "translate", "rotate", "mirror", "scale",
@@ -722,6 +736,8 @@ class Model:
             self.session.close()
 
     def _same_model(self, *shapes: Shape) -> None:
+        if any(not isinstance(shape, Shape) for shape in shapes):
+            raise TypeError("expected cad.Shape; use sketch.to_native_face(model) for native features")
         if any(shape._session is not self.session for shape in shapes):
             raise ValueError("all shapes must belong to this Model")
 

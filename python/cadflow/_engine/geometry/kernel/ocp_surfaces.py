@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping, Sequence
 
+import numpy as np
 from ocp_gordon import interpolate_curve_network
+from OCP.Approx import Approx_ChordLength, Approx_IsoParametric
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_Sewing
 from OCP.BRepFill import BRepFill
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeFilling, BRepOffsetAPI_ThruSections
-from OCP.Geom import Geom_BSplineCurve, Geom_BezierSurface, Geom_TrimmedCurve
+from OCP.BSplSLib import BSplSLib
+from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_BezierSurface, Geom_TrimmedCurve
 from OCP.GeomAbs import (
     GeomAbs_BSplineCurve,
     GeomAbs_BezierCurve,
@@ -22,6 +25,7 @@ from OCP.GeomAbs import (
 from OCP.GeomAPI import GeomAPI_PointsToBSplineSurface
 from OCP.Precision import Precision
 from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
+from OCP.Standard import Standard_Failure
 from OCP.TColgp import TColgp_Array1OfPnt, TColgp_Array2OfPnt
 from OCP.TColStd import (
     TColStd_Array1OfInteger,
@@ -39,7 +43,7 @@ from OCP.TopoDS import (
     TopoDS_Vertex,
     TopoDS_Wire,
 )
-from OCP.gp import gp_Pnt
+from OCP.gp import gp_Pnt, gp_Vec
 
 from cadflow._engine.geometry.kernel.ocp_topology import faces_of, wires_of
 
@@ -91,6 +95,106 @@ def make_bezier_surface(
     return _face_from_surface(surface)
 
 
+def _fit_sites(grid, axis):
+    steps = np.linalg.norm(np.diff(grid, axis=axis), axis=(1 - axis, 2))
+    if not np.isfinite(steps).all() or steps.min() <= 0:
+        raise ValueError("degenerate or non-finite surface grid spacing")
+    if steps.max() <= 2 * steps.min():
+        return np.linspace(0, 1, len(steps) + 1), True
+    sites = np.r_[0.0, steps.cumsum()]
+    sites /= sites[-1]
+    if not (np.diff(sites) > 0).all():
+        raise ValueError("surface grid spacing is below numerical precision")
+    return sites, False
+
+
+def _interpolate_grid(local, u, v, degree_max):
+    """Clamped averaged knots, matching the independent native fallback."""
+    def array(values, cls=TColStd_Array1OfReal):
+        result = cls(1, len(values))
+        for i, value in enumerate(values, 1):
+            result.SetValue(i, value)
+        return result
+
+    def axis(sites):
+        degree = min(3, degree_max, len(sites) - 1)
+        interior = [sites[i:i + degree].mean() for i in range(1, len(sites) - degree)]
+        knots = [0.0, *interior, 1.0]
+        mults = [degree + 1, *([1] * len(interior)), degree + 1]
+        return (degree, array(np.repeat(knots, mults)), array(knots),
+                array(mults, TColStd_Array1OfInteger))
+
+    du, fu, ku, mu = axis(u)
+    dv, fv, kv, mv = axis(v)
+    poles = _point_grid(local)
+    problem, = BSplSLib.Interpolate_s(du, dv, fu, fv, array(u), array(v), poles)
+    if problem:
+        raise ValueError("singular surface grid interpolation system")
+    return Geom_BSplineSurface(poles, ku, kv, mu, mv, du, dv)
+
+
+def _checked_fit(points, tolerance, degree_min, degree_max):
+    # The legacy OCP backend also works without a loaded native library.
+    # Keep its acceptance checks in sync with native/src/kernel/surfaces.cpp.
+    if degree_max > Geom_BSplineSurface.MaxDegree_s():
+        raise ValueError("surface fitting degree exceeds the OCCT maximum")
+    grid = np.asarray(points, dtype=float)
+    origin = grid[0, 0]
+    local = grid - origin
+    u, regular_u = _fit_sites(local, 0)
+    v, regular_v = _fit_sites(local, 1)
+    radius = np.linalg.norm(local, axis=2).max()
+    if not np.isfinite(radius) or np.linalg.matrix_rank(local.reshape(-1, 3)) < 2:
+        raise ValueError("degenerate surface point grid")
+
+    def accept(surface):
+        if max(surface.UDegree(), surface.VDegree()) > degree_max:
+            return False
+        surface.IncreaseDegree(max(degree_min, surface.UDegree()), max(degree_min, surface.VDegree()))
+        surface.Translate(gp_Vec(*origin))
+        if surface.Bounds() != (0.0, 1.0, 0.0, 1.0):
+            return False
+        base = _point(origin)
+        if not all(surface.Pole(i, j).Distance(base) <= 4 * radius
+                   for i in range(1, surface.NbUPoles() + 1)
+                   for j in range(1, surface.NbVPoles() + 1)):
+            return False
+
+        def within(us, vs, reference, limit):
+            values = np.array([[surface.Value(a, b).Coord() for b in vs] for a in us])
+            return (np.linalg.norm(values - reference, axis=2) <= limit).all()
+
+        if not within(u, v, grid, tolerance):
+            return False
+        for axis, sites in enumerate((u, v)):
+            start = grid[:-1] if axis == 0 else grid[:, :-1]
+            delta = np.diff(grid, axis=axis)
+            limit = 0.5 * np.linalg.norm(delta, axis=2) + tolerance
+            for t in (0.25, 0.5, 0.75):
+                mid = sites[:-1] + t * np.diff(sites)
+                us, vs = (mid, v) if axis == 0 else (u, mid)
+                if not within(us, vs, start + t * delta, limit):
+                    return False
+        a, b, c, d = grid[:-1, :-1], grid[1:, :-1], grid[:-1, 1:], grid[1:, 1:]
+        diag = np.maximum(np.linalg.norm(a - d, axis=2), np.linalg.norm(b - c, axis=2))
+        return within((u[1:] + u[:-1]) / 2, (v[1:] + v[:-1]) / 2,
+                      (a + b + c + d) / 4, 0.5 * diag + tolerance)
+
+    try:
+        builder = GeomAPI_PointsToBSplineSurface(
+            _point_grid(local), Approx_IsoParametric if regular_u and regular_v else Approx_ChordLength,
+            degree_min, degree_max, GeomAbs_C2, tolerance,
+        )
+        if builder.IsDone() and accept(builder.Surface()):
+            return builder.Surface()
+    except (Standard_Failure, RuntimeError):
+        pass  # Try the independent tensor interpolation below.
+    surface = _interpolate_grid(local, u, v, degree_max)
+    if not accept(surface):
+        raise ValueError("unstable surface fit: point tolerance or local shape check failed")
+    return surface
+
+
 def fit_point_grid_surface(
     points: Sequence[Sequence[Sequence[float]]],
     *,
@@ -99,25 +203,20 @@ def fit_point_grid_surface(
     degree_max: int,
     smoothing: tuple[float, float, float] | None,
 ) -> TopoDS_Face:
-    point_array = _point_grid(points)
     if smoothing is None:
-        builder = GeomAPI_PointsToBSplineSurface(
-            point_array,
-            DegMin=int(degree_min),
-            DegMax=int(degree_max),
-            Continuity=GeomAbs_C2,
-            Tol3D=float(tolerance),
+        return _face_from_surface(
+            _checked_fit(points, tolerance, degree_min, degree_max)
         )
-    else:
-        builder = GeomAPI_PointsToBSplineSurface(
-            point_array,
-            float(smoothing[0]),
-            float(smoothing[1]),
-            float(smoothing[2]),
-            DegMax=int(degree_max),
-            Continuity=GeomAbs_C2,
-            Tol3D=float(tolerance),
-        )
+    # Explicit variational smoothing must not be replaced by interpolation.
+    builder = GeomAPI_PointsToBSplineSurface(
+        _point_grid(points),
+        float(smoothing[0]),
+        float(smoothing[1]),
+        float(smoothing[2]),
+        DegMax=int(degree_max),
+        Continuity=GeomAbs_C2,
+        Tol3D=float(tolerance),
+    )
     if not builder.IsDone():
         raise ValueError("OCP B-spline point-grid fitting did not converge")
     return _face_from_surface(builder.Surface())

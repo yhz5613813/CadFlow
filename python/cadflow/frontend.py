@@ -8,6 +8,7 @@ Python engine.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any, Sequence
 
 from .native import NativeSession, ShapeHandle
@@ -185,7 +186,7 @@ class Shape:
         diagnostics: list[Diagnostic] = []
         try:
             values = (*self.bbox, self.volume, self.area)
-            if not all(float(value) == float(value) for value in values):
+            if not all(isfinite(float(value)) for value in values):
                 diagnostics.append(Diagnostic("error", "shape.non_finite", "Shape contains a non-finite measurement."))
             solids = int(self.topology.get("solids", 0))
             if self.kind not in {"wire", "face", "surface"} and solids != 1:
@@ -310,6 +311,13 @@ class Model:
         degree_min: int = 3,
         degree_max: int = 8,
     ) -> Shape:
+        """Fit a rectangular grid within the requested 3D point tolerance.
+
+        The OCCT backend checks the fitted points and samples between them.
+        If approximation is unstable it tries tensor-product interpolation
+        within the degree bounds, or raises NativeError rather than relaxing
+        the tolerance. Unevenly spaced grids may have nonuniform UV sites.
+        """
         return Shape(
             self.session,
             self.session.fit_surface(

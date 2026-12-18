@@ -235,7 +235,7 @@ cad_surface_face_metrics_t measure_surface_face(const TopoDS_Shape& shape) {
     normal_and_curvature(face, centroid, output);
 
     Bnd_Box box;
-    BRepBndLib::Add(face, box, true);
+    BRepBndLib::AddOptimal(face, box, false, false);
     box.Get(
         output.bbox[0], output.bbox[1], output.bbox[2],
         output.bbox[3], output.bbox[4], output.bbox[5]);

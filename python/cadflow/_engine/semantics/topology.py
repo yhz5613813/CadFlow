@@ -618,10 +618,11 @@ class OperationGraph:
         )
         self._nodes[nid] = node
 
-        for inp in input_nodes:
-            self._edges.append((inp.node_id, nid))
-            self._adj[inp.node_id].append(nid)
-            self._radj[nid].append(inp.node_id)
+        # Ordered operands may repeat. A producer is still one DAG dependency.
+        for source_id in dict.fromkeys(inp.node_id for inp in input_nodes):
+            self._edges.append((source_id, nid))
+            self._adj[source_id].append(nid)
+            self._radj[nid].append(source_id)
 
         return node
 
@@ -762,7 +763,7 @@ class OperationGraph:
     def from_dict(cls, data: Dict[str, Any], *, strict: bool = True) -> "OperationGraph":
         """Reconstruct a graph from a dictionary.
 
-        Nodes are added in topological order so that input references resolve.
+        Allocate all nodes before resolving ordered inputs, regardless of file order.
         """
         graph = cls(graph_id=data.get("graph_id"))
 
@@ -822,21 +823,9 @@ class OperationGraph:
                 input_nodes = tuple(
                     node_map[iid] for iid in nd["inputs"] if iid in node_map
                 )
-                # Rebuild the node with correct inputs
-                graph._nodes[node.node_id] = OperationNode(
-                    node_id=node.node_id,
-                    op=node.op,
-                    params=node.params,
-                    param_exprs=node.param_exprs,
-                    inputs=input_nodes,
-                    context=node.context,
-                    output_count=node.output_count,
-                    semantic_delta=node.semantic_delta,
-                    topo_delta=node.topo_delta,
-                    tags=node.tags,
-                    graph_id=graph.graph_id,
-                    source=dict(node.source) if node.source else None,
-                )
+                # Finish wiring the frozen instances before publishing the graph.
+                # Replacing one would strand consumers on its inputless placeholder.
+                object.__setattr__(node, "inputs", input_nodes)
 
         return graph
 

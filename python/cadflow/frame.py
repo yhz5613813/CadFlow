@@ -10,7 +10,30 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
+import sys
 from typing import Iterator, Sequence
+
+from .design import _capture_inputs, _record, _variables, design_dependencies
+
+
+def _frame_inputs(factory, caller, vectors):
+    """Capture before float conversion. A transformed frame has no v2 scalar driver."""
+    inputs = []
+    for vector in vectors.values():
+        if type(vector) not in (tuple, list):
+            continue
+        for component in vector:
+            if type(component) not in (int, float):
+                inputs.extend(_variables(component))
+    declared, _ = _capture_inputs.get()
+    if declared:
+        source = design_dependencies(factory, caller, declared)
+        inputs.extend(source.get("untraced", ()))
+        for field in ("refs", "unknown_paths"):
+            for path, names in source.get(field, {}).items():
+                if path.split(".")[0] in vectors:
+                    inputs.extend(names)
+    return tuple(inputs)
 
 
 def _vec(value: Sequence[float], name: str) -> tuple[float, float, float]:
@@ -50,6 +73,10 @@ class CoordinateFrame:
     z_axis: tuple[float, float, float] = (0.0, 0.0, 1.0)
 
     def __post_init__(self) -> None:
+        caller = sys._getframe(2)
+        if caller.f_globals.get("__name__") != __name__:
+            inputs = _frame_inputs(CoordinateFrame, caller, dict(origin=self.origin, x_axis=self.x_axis, y_axis=self.y_axis))
+            object.__setattr__(self, "_frame_inputs", inputs)
         origin = _vec(self.origin, "origin")
         x_axis = _unit(self.x_axis, "x_axis")
         y_axis = _unit(self.y_axis, "y_axis")
@@ -91,6 +118,7 @@ class CoordinateFrame:
 
 
 WORLD_FRAME = CoordinateFrame()
+_active_plane = ContextVar("cadflow_active_plane", default=None)
 _frames: ContextVar[tuple[CoordinateFrame, ...]] = ContextVar(
     "cadflow_frontend_frames", default=(WORLD_FRAME,)
 )
@@ -111,7 +139,19 @@ class Workplane:
         *,
         parent: CoordinateFrame | None = None,
         model: object | None = None,
+        label: str | None = None,
     ) -> None:
+        if label is not None:
+            if not isinstance(label, str):
+                raise TypeError("Workplane label must be a string or None")
+            if not label.strip():
+                raise ValueError("Workplane label must not be blank")
+            if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in label):
+                raise ValueError("Workplane label must not contain control characters")
+            if any(0xD800 <= ord(c) <= 0xDFFF for c in label):
+                raise ValueError("Workplane label must not contain surrogate code points")
+            if len(label.encode("utf-16-le")) > 512:
+                raise ValueError("Workplane label must not exceed 256 UTF-16 code units")
         parent = parent or current_frame()
         global_origin = parent.point(origin)
         global_normal = _unit(parent.vector(normal), "normal")
@@ -131,6 +171,13 @@ class Workplane:
         global_x = _unit(global_x, "x_dir")
         global_y = _unit(_cross(global_normal, global_x), "workplane y axis")
         self.frame = CoordinateFrame(global_origin, global_x, global_y)
+        if label is not None:
+            object.__setattr__(self.frame, "_workplane", (object(), label))
+        caller = sys._getframe(1)
+        if caller.f_globals.get("__name__") == "cadflow.frontend" and caller.f_code.co_name == "workplane":
+            caller = caller.f_back
+        inputs = _frame_inputs(Workplane, caller, dict(origin=origin, normal=normal, x_dir=x_dir))
+        object.__setattr__(self.frame, "_frame_inputs", getattr(parent, "_frame_inputs", ()) + inputs)
         self._model = model
         self._token = None
         self._engine_context = None
@@ -143,10 +190,12 @@ class Workplane:
         from .legacy import module
         self._engine_context = module("core").use_coordinate_system(self.frame.to_dict())
         self._engine_context.__enter__()
+        self._plane_token = _active_plane.set((module("core").get_current_cs(), self.frame))
         return self
 
     def __exit__(self, *_: object) -> None:
         if self._token is not None:
+            _active_plane.reset(self._plane_token)
             if self._engine_context is not None:
                 self._engine_context.__exit__(None, None, None)
                 self._engine_context = None
@@ -168,30 +217,34 @@ class Workplane:
             raise RuntimeError("this Workplane is not attached to a Model")
         return self._model
 
+    @_record
     def polyline(self, points: Sequence[Sequence[float]], *, closed: bool = False):
         model = self._require_model()
         return model.polyline([self.point(point) for point in points], closed=closed)
 
+    @_record
     def circle_profile(self, radius: float, center: Sequence[float] = (0, 0, 0)):
         model = self._require_model()
         return model.circle_profile(
             radius, center=self.point(center), normal=self.frame.z_axis
         )
 
+    @_record
     def arc(self, start: Sequence[float], middle: Sequence[float], end: Sequence[float]):
         model = self._require_model()
         return model.arc(self.point(start), self.point(middle), self.point(end))
 
-    def interpolate(self, points: Sequence[Sequence[float]], **kwargs: object):
+    @_record
+    def interpolate(self, points: Sequence[Sequence[float]], *, periodic=False, tolerance=1e-6):
         model = self._require_model()
-        return model.interpolate([self.point(point) for point in points], **kwargs)
+        return model.interpolate([self.point(point) for point in points], periodic=periodic, tolerance=tolerance)
 
-    def helix(self, pitch: float, height: float, radius: float, **kwargs: object):
+    @_record
+    def helix(self, pitch: float, height: float, radius: float, *, center=(0, 0, 0), direction=(0, 0, 1)):
         model = self._require_model()
-        center = self.point(kwargs.pop("center", (0, 0, 0)))
-        direction = self.vector(kwargs.pop("direction", (0, 0, 1)))
-        return model.helix(pitch, height, radius, center=center, direction=direction)
+        return model.helix(pitch, height, radius, center=self.point(center), direction=self.vector(direction))
 
+    @_record
     def extrude(self, profile, vector: Sequence[float]):
         model = self._require_model()
         direction = self.vector(vector)

@@ -7,6 +7,7 @@ adapter.  This module only supplies a small object-oriented entry point for
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Sequence
 
 from .frame import CoordinateFrame, current_frame
@@ -38,6 +39,7 @@ class SketchDocument:
 
     def __init__(self, engine_sketch: EngineSketch):
         self._engine = engine_sketch
+        self._workplane = None
 
     @classmethod
     def create(
@@ -51,7 +53,9 @@ class SketchDocument:
         # ``frame`` is already expressed in world coordinates. Calling the
         # compatibility operation here would apply the ambient frame a second
         # time when this factory is used inside a Workplane context.
-        return cls(EngineSketch(name=name, plane=_plane_payload(frame), sketch_id=sketch_id))
+        document = cls(EngineSketch(name=name, plane=_plane_payload(frame), sketch_id=sketch_id))
+        document._workplane = getattr(frame, "_workplane", None)
+        return document
 
     @property
     def name(self) -> str | None:
@@ -85,7 +89,9 @@ class SketchDocument:
         }
 
     def _updated(self, value: EngineSketch) -> "SketchDocument":
-        return type(self)(value)
+        document = type(self)(value)
+        document._workplane = self._workplane
+        return document
 
     def add_point(self, point_id: str, x: Any, y: Any) -> "SketchDocument":
         return self._updated(_ops.add_point_rsketch(self._engine, point_id, x, y))
@@ -140,11 +146,19 @@ class SketchDocument:
     def inspect(self, **options: Any) -> SketchSolveResult:
         return _ops.inspect_sketch_rsketchresult(self._engine, **options)
 
+    def _promoted(self, shape):
+        # The graph context describes the operation. The sketch owns its datum.
+        if self._workplane is not None:
+            node = shape._get_runtime("graph.node")
+            if node is not None:
+                object.__setattr__(node, "_workplane", self._workplane)
+        return shape
+
     def to_face(self, **options: Any):
-        return _ops.make_face_from_sketch_rface(self._engine, **options)
+        return self._promoted(_ops.make_face_from_sketch_rface(self._engine, **options))
 
     def to_wire(self, **options: Any):
-        return _ops.make_wire_from_sketch_rwire(self._engine, **options)
+        return self._promoted(_ops.make_wire_from_sketch_rwire(self._engine, **options))
 
     def to_native_face(self, model: Any, *, profile: int | str = 0, **options: Any):
         """Lower one closed profile, preserving arcs and B-splines in the target session."""
@@ -171,7 +185,13 @@ class SketchDocument:
             wire = model.closed_wire([curve for _, _, curve in curves])
         else:
             raise ValueError(f"Unsupported sketch profile kind '{selected['kind']}'")
-        return model.face(wire)
+        face = model.face(wire)
+        # Solved curve coordinates are already global. Only the face owns the sketch datum.
+        if face._design is not None:
+            params = dict(sketch=self.name, profile=profile)
+            object.__setattr__(face, "_design", replace(face._design, frame=self.frame.to_dict(), params=params,
+                                                       _workplane=self._workplane))
+        return face
 
     # Keep the full established constraint vocabulary without duplicating it.
     def _constraint(self, operation: str, *args: Any, **kwargs: Any) -> "SketchDocument":

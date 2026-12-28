@@ -1,6 +1,7 @@
 """CadFlow: a compact Python frontend over a session-oriented C++ core."""
 
 from .frontend import Model, Shape, legacy_api, native_model
+from .design import design_dependencies, design_record
 from .graph import Graph, Node
 from .backend import CompatibilityBackend, NativeBackend, Router, capabilities
 from . import (
@@ -95,6 +96,8 @@ __all__ = [
     "topology",
     "translators",
     "current_frame",
+    "design_record",
+    "design_dependencies",
     "use_frame",
     "verifier",
 ]

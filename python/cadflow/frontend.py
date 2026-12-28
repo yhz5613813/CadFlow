@@ -7,19 +7,26 @@ Python engine.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Sequence
 
 from .native import NativeSession, ShapeHandle
 from .feedback import Diagnostic, OperationReport, OperationResult
 from .frame import Workplane
+from .design import _Operation, _record
 
 
 @dataclass(frozen=True)
 class Shape:
     _session: NativeSession
     _handle: ShapeHandle
+    _design: _Operation | None = field(default=None, init=False, compare=False, repr=False)
+
+    def design_record(self, **metadata: Any) -> dict[str, Any]:
+        """Return the portable construction DAG for this result, including its tools."""
+        from .design import design_record
+        return design_record(self, **metadata)
 
     @property
     def kind(self) -> str:
@@ -208,15 +215,19 @@ class Model:
         self.session = session or NativeSession()
         self._owns_session = session is None
 
+    @_record
     def box(self, width: float, depth: float, height: float) -> Shape:
         return Shape(self.session, self.session.box(width, depth, height))
 
+    @_record
     def cylinder(self, radius: float, height: float) -> Shape:
         return Shape(self.session, self.session.cylinder(radius, height))
 
+    @_record
     def sphere(self, radius: float) -> Shape:
         return Shape(self.session, self.session.sphere(radius))
 
+    @_record
     def cone(self, radius1: float, radius2: float, height: float) -> Shape:
         return Shape(self.session, self.session.cone(radius1, radius2, height))
 
@@ -229,6 +240,7 @@ class Model:
     def import_stl(self, path: str) -> Shape:
         return Shape(self.session, self.session.import_stl(path))
 
+    @_record
     def polyline(
         self,
         points: Sequence[Sequence[float]],
@@ -237,6 +249,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.polyline(points, closed=closed))
 
+    @_record
     def circle_profile(
         self,
         radius: float,
@@ -245,6 +258,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.circle_profile(radius, center, normal))
 
+    @_record
     def arc(
         self,
         start: Sequence[float],
@@ -253,6 +267,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.arc((start, middle, end)))
 
+    @_record
     def interpolate(
         self,
         points: Sequence[Sequence[float]],
@@ -269,6 +284,7 @@ class Model:
             ),
         )
 
+    @_record
     def helix(
         self,
         pitch: float,
@@ -282,16 +298,19 @@ class Model:
             self.session.helix(pitch, height, radius, center, direction),
         )
 
+    @_record
     def closed_wire(self, curves: Sequence[Shape]) -> Shape:
         """Join connected curves into one exact loop, without sampling them."""
         curves = tuple(curves)
         self._same_model(*curves)
         return Shape(self.session, self.session.closed_wire([curve._handle for curve in curves]))
 
+    @_record
     def face(self, wire: Shape) -> Shape:
         self._same_model(wire)
         return Shape(self.session, self.session.face(wire._handle))
 
+    @_record
     def bezier_surface(
         self,
         points: Sequence[Sequence[Sequence[float]]],
@@ -303,6 +322,7 @@ class Model:
             self.session.bezier_surface(points, weights=weights),
         )
 
+    @_record
     def fit_surface(
         self,
         points: Sequence[Sequence[Sequence[float]]],
@@ -328,15 +348,18 @@ class Model:
             ),
         )
 
+    @_record
     def bspline(self, control_points, *, degree, knots, multiplicities, weights=None, periodic=False) -> Shape:
         return Shape(self.session, self.session.bspline(
             control_points, degree=degree, knots=knots,
             multiplicities=multiplicities, weights=weights, periodic=periodic))
 
+    @_record
     def extrude(self, profile: Shape, x: float, y: float, z: float) -> Shape:
         self._same_model(profile)
         return Shape(self.session, self.session.extrude(profile._handle, x, y, z))
 
+    @_record
     def revolve(
         self,
         profile: Shape,
@@ -350,6 +373,7 @@ class Model:
             self.session.revolve(profile._handle, origin, axis, degrees),
         )
 
+    @_record
     def fillet(
         self,
         shape: Shape,
@@ -366,6 +390,7 @@ class Model:
             ),
         )
 
+    @_record
     def chamfer(
         self,
         shape: Shape,
@@ -382,6 +407,7 @@ class Model:
             ),
         )
 
+    @_record
     def shell(
         self,
         shape: Shape,
@@ -403,6 +429,7 @@ class Model:
             ),
         )
 
+    @_record
     def loft(
         self,
         profiles: Sequence[Shape],
@@ -420,6 +447,7 @@ class Model:
             ),
         )
 
+    @_record
     def sweep(
         self,
         profile: Shape,
@@ -439,25 +467,30 @@ class Model:
             ),
         )
 
+    @_record
     def twisted_sweep(self, profile: Shape, distance: float, twist_degrees: float, *, origin=(0, 0, 0), axis=(0, 0, 1), guide_radius=1.0) -> Shape:
         self._same_model(profile)
         return Shape(self.session, self.session.twisted_sweep(
             profile._handle, distance, twist_degrees,
             origin=origin, axis=axis, guide_radius=guide_radius))
 
+    @_record
     def ruled_surface(self, edge_a: Shape, edge_b: Shape) -> Shape:
         self._same_model(edge_a, edge_b)
         return Shape(self.session, self.session.ruled_surface(edge_a._handle, edge_b._handle))
 
+    @_record
     def filling_surface(self, edges, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*edges)
         return Shape(self.session, self.session.filling_surface([edge._handle for edge in edges], tolerance=tolerance))
 
+    @_record
     def gordon_surface(self, profiles, guides, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*profiles, *guides)
         return Shape(self.session, self.session.gordon_surface(
             [value._handle for value in profiles], [value._handle for value in guides], tolerance=tolerance))
 
+    @_record
     def smooth_fillet(
         self,
         shape: Shape,
@@ -496,6 +529,7 @@ class Model:
             tolerance=tolerance,
         ))
 
+    @_record
     def blend_surface(
         self,
         face_a: Shape,
@@ -543,10 +577,12 @@ class Model:
             tolerance=tolerance, sections=sections, reverse_b=reverse_b,
         ))
 
+    @_record
     def sew(self, faces, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*faces)
         return Shape(self.session, self.session.sew([value._handle for value in faces], tolerance=tolerance))
 
+    @_record
     def shell_to_solid(self, shell: Shape) -> Shape:
         self._same_model(shell)
         return Shape(self.session, self.session.shell_to_solid(shell._handle))
@@ -567,14 +603,17 @@ class Model:
         self._same_model(shape)
         return tuple(Shape(self.session, value) for value in self.session.free_boundaries(shape._handle, tolerance=tolerance))
 
+    @_record
     def cut(self, body: Shape, tool: Shape) -> Shape:
         self._same_model(body, tool)
         return Shape(self.session, self.session.cut(body._handle, tool._handle))
 
+    @_record
     def union(self, left: Shape, right: Shape) -> Shape:
         self._same_model(left, right)
         return Shape(self.session, self.session.union(left._handle, right._handle))
 
+    @_record
     def intersect(self, left: Shape, right: Shape) -> Shape:
         self._same_model(left, right)
         return Shape(self.session, self.session.intersect(left._handle, right._handle))
@@ -583,10 +622,12 @@ class Model:
         self._same_model(left, right)
         return self.session.distance(left._handle, right._handle)
 
+    @_record
     def translate(self, shape: Shape, x: float, y: float, z: float) -> Shape:
         self._same_model(shape)
         return Shape(self.session, self.session.translate(shape._handle, x, y, z))
 
+    @_record
     def rotate(
         self,
         shape: Shape,
@@ -597,6 +638,7 @@ class Model:
         self._same_model(shape)
         return Shape(self.session, self.session.rotate(shape._handle, origin, axis, degrees))
 
+    @_record
     def mirror(
         self,
         shape: Shape,
@@ -606,6 +648,7 @@ class Model:
         self._same_model(shape)
         return Shape(self.session, self.session.mirror(shape._handle, origin, normal))
 
+    @_record
     def scale(
         self,
         shape: Shape,
@@ -620,8 +663,9 @@ class Model:
         origin: Sequence[float] = (0, 0, 0),
         normal: Sequence[float] = (0, 0, 1),
         x_dir: Sequence[float] = (1, 0, 0),
+        *, label: str | None = None,
     ) -> Workplane:
-        return Workplane(origin, normal, x_dir, model=self)
+        return Workplane(origin, normal, x_dir, model=self, label=label)
 
     def sketch(self, name: str | None = None, *, workplane: Workplane | None = None):
         from .sketch_api import SketchDocument

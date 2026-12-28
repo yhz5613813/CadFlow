@@ -565,8 +565,36 @@ def _current_context_snapshot() -> Dict[str, Any]:
     }
 
 
-def _register_current_frame(session: GraphSession, node_id: str) -> None:
+def _register_current_frame(session: GraphSession, node: OperationNode) -> None:
+    # Both graph recording paths share this hook. Keep provenance separate
+    # from the serialized coordinate system used by replay.
+    from cadflow.frame import WORLD_FRAME, current_frame, _active_plane
+
+    node_id = node.node_id
+    frame = current_frame()
+    inputs = getattr(frame, "_frame_inputs", ())
+    if inputs:
+        object.__setattr__(node, "_frame_inputs", inputs)
+    elif frame is WORLD_FRAME and node.context and any(
+        tuple(node.context.get(key, value)) != tuple(value) for key, value in WORLD_FRAME.to_dict().items()
+    ):
+        # A legacy context bypassed Workplane and contains only converted floats.
+        object.__setattr__(node, "_opaque_frame", True)
     cs = get_current_cs()
+    active = _active_plane.get()
+    if (active is not None and active[0] is cs and active[1] is frame
+            and hasattr(frame, "_workplane") and node.context == _current_context_snapshot()
+            and node.op in {
+                "make_box_rsolid", "make_cylinder_rsolid", "make_cone_rsolid", "make_sphere_rsolid",
+                "make_extrude_rsolid", "make_revolve_rsolid", "make_bezier_surface_rface",
+                "make_bspline_surface_rface", "fit_point_grid_rface", "make_point_rvertex",
+                "make_line_redge", "make_segment_wire", "make_polyline_wire", "make_rectangle_face",
+                "make_rectangle_wire", "make_circle_face", "make_circle_wire", "make_circle_redge",
+                "make_three_point_arc_redge", "make_three_point_arc_wire", "make_angle_arc_redge",
+                "make_angle_arc_wire", "make_interpolated_spline_redge", "make_interpolated_spline_wire",
+                "make_spline_redge", "make_spline_wire", "make_helix_redge", "make_helix_wire",
+            }):
+        object.__setattr__(node, "_workplane", frame._workplane)
     session.frame_graph.ensure_frame(
         f"frame:{node_id}",
         origin=tuple(float(v) for v in cs.origin),
@@ -824,6 +852,8 @@ def attach_graph_node(
     node: OperationNode,
     output_slot: int = 0,
     graph_id: Optional[str] = None,
+    *,
+    expression_graph: Optional[ExpressionGraph] = None,
 ) -> Any:
     """Attach graph-node lineage to a shape-like object.
 
@@ -840,6 +870,13 @@ def attach_graph_node(
         setter("graph.node", node)
         setter("graph.node_id", node.node_id)
         setter("graph.output_slot", output_slot)
+        if expression_graph is None:
+            # A replay can run inside a different session with the same graph id.
+            active = get_active_session()
+            if active is not None and active.graph.get_node(node.node_id) is node:
+                expression_graph = active.expression_graph
+        if expression_graph is not None:
+            setter("graph.expressions", expression_graph)
 
     set_metadata = getattr(output, "set_metadata", None)
     effective_graph_id = graph_id
@@ -938,7 +975,30 @@ def record_operation_if_active(
     output_list = _normalize_output_shapes(outputs)
     input_list = list(input_shapes or ())
     _validate_input_graph_ownership(input_list, session)
-    input_nodes = _extract_input_nodes(input_list)
+    if op in {
+        "make_cut_rsolid", "make_union_rsolid", "make_intersect_rsolid",
+        "make_2d_cut_rface", "make_2d_union_rface", "make_2d_intersect_rface",
+        "make_loft_rsolid",
+    }:
+        # These builders supply flat, ordered geometry operands. Repeated
+        # single-output producers are occurrences, not extra DAG edges.
+        input_nodes = []
+        for shape in input_list:
+            found = _graph_node_and_id(shape)
+            if found is None:
+                raise ValueError(f"{op} requires a graph reference for each operand")
+            input_nodes.append(found[0])
+        if any(node.output_count != 1 for node in input_nodes):
+            # An input node alone cannot identify a selected output or the
+            # order in which the caller supplied several of its slots.
+            numeric_params["input_refs"] = [
+                {"graph_id": session.graph.graph_id, "node_id": node.node_id,
+                 "output_slot": shape._get_runtime("graph.output_slot")}
+                for node, shape in zip(input_nodes, input_list)
+            ]
+            input_nodes = _extract_input_nodes(input_list)
+    else:
+        input_nodes = _extract_input_nodes(input_list)
     node_id = f"node_{uuid.uuid4().hex[:8]}"
     canonical_topo_delta = _canonicalize_recorded_topo_delta(
         topo_delta,
@@ -965,7 +1025,7 @@ def record_operation_if_active(
         ),
     )
 
-    _register_current_frame(session, node.node_id)
+    _register_current_frame(session, node)
 
     for idx, output in enumerate(output_list):
         attach_graph_node(
@@ -1035,5 +1095,5 @@ def record_operation(
             else capture_source_provenance()
         ),
     )
-    _register_current_frame(session, node.node_id)
+    _register_current_frame(session, node)
     return node

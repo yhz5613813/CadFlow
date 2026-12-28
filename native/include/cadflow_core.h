@@ -221,6 +221,10 @@ CADFLOW_API unsigned long long cadflow_revolve(
 /* Edge/face selections use zero-based indices in OCCT's deterministic
    subshape maps.  A null/empty edge selection means all unique edges;
    shell selections are always explicit face indices. */
+/* Interleaved relative spine parameter / radius, count pairs, one contour. */
+CADFLOW_API unsigned long long cadflow_variable_fillet(
+    cad_session_t session, unsigned long long shape, size_t edge,
+    const double* law, size_t count);
 CADFLOW_API unsigned long long cadflow_fillet(
     cad_session_t session, unsigned long long shape, double radius,
     const size_t *edge_indices, size_t edge_count);
@@ -265,7 +269,7 @@ CADFLOW_API unsigned long long cadflow_gordon_surface(
     size_t profile_count, const unsigned long long *guides,
     size_t guide_count, double tolerance);
 /* Bridge boundary edge_a of face_a and edge_b of face_b with a surface that
-   meets each support with continuity 0 (G0), 1 (G1), or 2 (G2). Tension
+   meets each support with continuity 0 (G0), 1 (G1), 2 (G2), or 3 (normal curvature rate). Tension
    scales the cross-section handle lengths; 0 picks the factor that
    minimizes curvature variation over the whole blend. Sections refine until the boundary
    deviates less than tolerance; sections 0 starts at 16. reverse_b -1 picks

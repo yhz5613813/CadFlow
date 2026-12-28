@@ -270,6 +270,14 @@ def _select_call(
         line_calls = [
             call for call in calls if abs(int(call.lineno) - line) == nearest_distance
         ]
+    # CPython may suspend inside the CALL's inline CACHE rather than CALL.
+    # PEP 657 columns and AST columns are both UTF-8 byte offsets.
+    if hasattr(frame.f_code, 'co_positions'):
+        position = _positions(frame.f_code).get(frame.f_lasti)
+        if position is not None:
+            match = [c for c in calls if (c.lineno, c.end_lineno, c.col_offset, c.end_col_offset) == position]
+            if len(match) == 1:
+                return match[0]
     if len(line_calls) == 1:
         return line_calls[0]
 
@@ -279,11 +287,21 @@ def _select_call(
     return line_calls[ordinal - 1]
 
 
+@lru_cache(maxsize=128)
+def _positions(code):
+    return {i.offset: tuple(i.positions) for i in dis.get_instructions(code, show_caches=True)
+            if i.positions is not None}
+
+
 def _call_ordinal(frame: Any, line: int) -> Optional[int]:
     current_offset = int(frame.f_lasti)
     call_offsets = _call_offsets_by_line(frame.f_code).get(line, ())
     if current_offset not in call_offsets:
-        return None
+        # Inline caches have no source columns with -X no_debug_ranges.
+        while current_offset > 0 and dis.opname[frame.f_code.co_code[current_offset]] == 'CACHE':
+            current_offset -= 2
+        if current_offset not in call_offsets:
+            return None
     return call_offsets.index(current_offset) + 1
 
 

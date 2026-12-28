@@ -1,4 +1,5 @@
 #include "kernel/queries.h"
+#include "kernel/trim_bounds.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,6 +7,10 @@
 
 #ifdef CADFLOW_WITH_OCCT
 #include <BRepBndLib.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepTools.hxx>
+#include <TopExp_Explorer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
@@ -105,7 +110,9 @@ double volume(const core::Session& session, ShapeId id) {
     const Shape& shape = core::get_shape(session, id);
 #ifdef CADFLOW_WITH_OCCT
     GProp_GProps properties;
-    BRepGProp::VolumeProperties(shape.native, properties);
+    // Adaptive integration avoids representation-dependent quadrature on
+    // trimmed variable-radius patches after conversion to STEP splines.
+    BRepGProp::VolumeProperties(shape.native, properties, 1.e-9);
     return properties.Mass();
 #else
     switch (shape.kind) {
@@ -325,10 +332,46 @@ Box3 bounding_box(const core::Session& session, ShapeId id) {
     Bnd_Box native_box;
     // For unmeshed spline faces Add may report the control hull, and after
     // meshing it may report a different box. Measure the actual surface.
-    if (shape.native.ShapeType() == TopAbs_FACE || shape.native.ShapeType() == TopAbs_SHELL) {
+    if (shape.native.ShapeType() != TopAbs_FACE ||
+        !trim_bounds::single_span_box(TopoDS::Face(shape.native), native_box)) {
         BRepBndLib::AddOptimal(shape.native, native_box, false, false);
-    } else {
-        BRepBndLib::Add(shape.native, native_box, true);
+    }
+    // Trimmed domes may have all edges in one plane. OCCT can miss an
+    // interior extremum on a high-degree carrier. Augment, never shrink,
+    // its result with in-trim samples and stationary points from those seeds.
+    for (TopExp_Explorer it(shape.native, TopAbs_FACE); it.More(); it.Next()) {
+        const auto& face = TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surface(face, false);
+        if (surface.GetType() != GeomAbs_BezierSurface && surface.GetType() != GeomAbs_BSplineSurface) continue;
+        if (std::max(surface.UDegree(), surface.VDegree()) < 8) continue;
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        auto inside = [&](double u, double v) {
+            return BRepClass_FaceClassifier(face, gp_Pnt2d(u,v), 1e-8).State() == TopAbs_IN;
+        };
+        for (int i=1; i<12; ++i) for (int j=1; j<12; ++j) {
+            const double u = u0 + (u1-u0)*i/12, v = v0 + (v1-v0)*j/12;
+            const gp_Pnt seed = surface.Value(u,v);
+            if (!native_box.IsOut(seed) || !inside(u,v)) continue;
+            native_box.Add(seed);
+            for (int axis=1; axis<=3; ++axis) {
+                double x=u, y=v;
+                for (int k=0; k<12; ++k) {
+                    gp_Pnt pt;
+                    gp_Vec du, dv, uu, vv, uv;
+                    surface.D2(x,y,pt,du,dv,uu,vv,uv);
+                    const double a=uu.Coord(axis), b=uv.Coord(axis), c=vv.Coord(axis);
+                    const double det=a*c-b*b;
+                    if (!(det > 1e-24)) break;
+                    const double dx=(b*dv.Coord(axis)-c*du.Coord(axis))/det;
+                    const double dy=(b*du.Coord(axis)-a*dv.Coord(axis))/det;
+                    if (!(x+dx>u0 && x+dx<u1 && y+dy>v0 && y+dy<v1)) break;
+                    x+=dx; y+=dy;
+                    if (std::hypot(dx,dy)<1e-12) break;
+                }
+                if (inside(x,y)) native_box.Add(surface.Value(x,y));
+            }
+        }
     }
     Box3 output;
     native_box.Get(

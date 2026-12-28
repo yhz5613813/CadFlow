@@ -4,6 +4,14 @@ CadFlow builds the transition surfaces of styled parts in the native core and
 verifies them with the [surface analysis](surface-analysis.md) tools. Every
 operation below states the continuity it produces, and the tests measure it.
 
+## Cross-boundary curvature rate and locked fairing
+
+Use `model.blend_surface(a, ea, b, eb, continuity="G3")` or a pair such as `("G3", "G2")`. A requested G3 end selects degree seven across the strip. D3 is evaluated on the actual OCCT support, with the UV acceleration correction for a normal section. At a boundary the three inward pole differences are the prescribed derivatives divided by 7, 42 and 210. Handle lengths still optimize a sampled section fairness objective. Position fitting along the strip is adaptive, **not** a guarantee on derivatives between sections. The longitudinal spline is typically cubic C2. `smooth_fillet` and corner networks have not been upgraded to G3.
+
+Inspect both supports with `bridge.curvature_rate_with(support, samples=101, rate_tolerance=1e-7)`. Units are inverse squared model length. `ok` applies absolute gap, normal angle, curvature and curvature-rate limits at matched samples. Existing `continuity_with` level names still cap at G2; the new `max_curvature_rate_gap` is separate. No match, incomplete sampling or unavailable derivatives are not a pass. This is a sampled transverse criterion, not certification of global C3, endpoints, self-intersections, topology or an industrial quality standard. Always reopen STEP and remeasure. See `examples/cadflow_septic_bridge.py`.
+
+For an untrimmed polynomial control net, `model.fair_bezier_surface(net, preserve=2, max_deviation=0.1, strength=10)` reduces the integrated squared third partials on the unit UV square while locking three outer rows on every side. `preserve` ranges from 0 through 3, leaving at least one free pole per direction. `cadflow.fairing.fair_bezier_net` returns the poles, normalized energies and a global convex-hull bound on displacement at equal UV. This is not rational surface fitting, and the objective is parameterization-dependent. Check the output for folds and singularities.
+
 ## Why a dedicated implementation
 
 OCCT 7.9.3's constrained plate filling (`BRepOffsetAPI_MakeFilling`) cannot
@@ -29,11 +37,11 @@ blend.continuity_with(face_a)["edges"][0]["level"]   # "G2"
 ```
 
 `edge_a` must be a boundary edge of `face_a` (use `model.edges(face_a)`), and
-likewise for side B. `continuity` is `"G0"`, `"G1"`, `"G2"`, or a pair for
+likewise for side B. `continuity` is `"G0"`, `"G1"`, `"G2"`, `"G3"`, or a pair for
 per-side control. The edges are coupled by arc length; `reverse_b=None` picks
 the coupling with the shorter rulings.
 
-Each cross section is a quintic Bezier curve. Its first three poles come from
+For G0–G2, each cross section is a quintic Bezier curve. Its first three poles come from
 side A and the last three from side B: position, the tangent-plane direction
 perpendicular to the edge that leaves the face, and the face's normal
 curvature in that direction. With handle length `d`:

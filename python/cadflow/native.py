@@ -224,6 +224,7 @@ def _configure(lib: C.CDLL) -> None:
         ],
         "cadflow_extrude": [handle, u64, f64, f64, f64],
         "cadflow_revolve": [handle, u64, f64, f64, f64, f64, f64, f64, f64],
+        "cadflow_variable_fillet": [handle, u64, C.c_size_t, C.POINTER(f64), C.c_size_t],
         "cadflow_fillet": [handle, u64, f64, C.POINTER(C.c_size_t), C.c_size_t],
         "cadflow_chamfer": [handle, u64, f64, C.POINTER(C.c_size_t), C.c_size_t],
         "cadflow_shell": [
@@ -300,7 +301,7 @@ def _configure(lib: C.CDLL) -> None:
         "cadflow_arc", "cadflow_interpolate",
         "cadflow_helix",
         "cadflow_extrude", "cadflow_revolve",
-        "cadflow_fillet", "cadflow_chamfer", "cadflow_shell",
+        "cadflow_variable_fillet", "cadflow_fillet", "cadflow_chamfer", "cadflow_shell",
         "cadflow_loft",
         "cadflow_sweep",
         "cadflow_bspline", "cadflow_twisted_sweep", "cadflow_ruled_surface",
@@ -581,6 +582,14 @@ class NativeSession:
             )
         )
 
+    def variable_fillet(self, shape, edge, stations):
+        if type(edge) is not int or not 0 <= edge <= 0x7fffffff:
+            raise ValueError('expected nonnegative edge index')
+        pairs = [(float(t), float(r)) for t, r in stations]
+        values = (C.c_double * (2*len(pairs)))(*(x for pair in pairs for x in pair))
+        return self._handle(self._lib.cadflow_variable_fillet(
+            self._raw, self._id(shape), edge, values, len(pairs)))
+
     def fillet(
         self,
         shape: ShapeHandle,
@@ -766,7 +775,7 @@ class NativeSession:
         sections: int = 0,
         reverse_b: bool | None = None,
     ) -> ShapeHandle:
-        """Bridge two face boundary edges with a G0/G1/G2 blend surface."""
+        """Bridge two face boundary edges with a G0/G1/G2/G3 blend surface."""
         self._ensure_open()
         reverse = -1 if reverse_b is None else int(bool(reverse_b))
         return self._handle(self._lib.cadflow_blend_surface(

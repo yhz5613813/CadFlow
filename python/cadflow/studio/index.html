@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CadFlow · Studio</title><link rel="stylesheet" href="/studio.css">
+<header><strong>◩ &nbsp; CadFlow <span>Studio</span></strong><span id="project"></span><a class="navlink" href="/panel">曲面</a><button id="export" disabled>导出 STEP + 报告 ↓</button></header>
+<main>
+<aside><h2>设计参数 <button id="reset">重置</button></h2>
+<form id="parameters"></form><button id="rebuild">重建并验证</button><p id="status" aria-live="polite">读取参数…</p>
+</aside>
+<section><div id="toolbar"><b id="revision">CAD / mm</b><button id="home">复位视角</button></div>
+<canvas aria-label="三维装配视图"></canvas><div id="part">拖动旋转 · 滚轮缩放 · 点击查看零件</div>
+<div id="player"><button id="play" disabled>播放</button><input aria-label="运动帧" id="frame" type="range" min="0" value="0"><output id="position"></output></div></section>
+<aside id="validation"><h2>功能验证 <span id="result"></span></h2><select id="scenario" aria-label="选择试验"></select>
+<p id="engine"></p><div id="checks"></div><p>点击检查项，定位到对应姿态。间隙和干涉按离散采样的 CAD 实体计算，不代表连续无碰撞。</p></aside>
+</main><script type="module" src="/app.js"></script></html>

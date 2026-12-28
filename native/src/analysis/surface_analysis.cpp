@@ -257,6 +257,8 @@ struct EdgeContinuity {
     double max_angle {0.0};
     double max_ratio {0.0};
     double max_curvature_gap {0.0};
+    double max_rate_gap {0.0};
+    std::size_t rate_samples {0};
     double curvature_a {kNaN};
     double curvature_b {kNaN};
     double gap_point[3] {kNaN, kNaN, kNaN};
@@ -317,6 +319,7 @@ EdgeContinuity measure_boundary(
         LocalGeometry a;
         LocalGeometry b;
         gp_Vec tangent;
+        gp_Pnt2d uv_a, uv_b;
     };
     std::vector<Sample> measured;
     measured.reserve(samples);
@@ -344,7 +347,7 @@ EdgeContinuity measure_boundary(
         Sample sample {
             evaluate(surface_a, reversed_a, uv_a.X(), uv_a.Y()),
             evaluate(surface_b, reversed_b, uv_b.X(), uv_b.Y()),
-            tangent,
+            tangent, uv_a, uv_b,
         };
         if (!sample.a.regular || !sample.b.regular
             || tangent.Magnitude() <= 1.0e-300) {
@@ -387,6 +390,14 @@ EdgeContinuity measure_boundary(
         if (!std::isfinite(curvature_a) || !std::isfinite(curvature_b)) {
             continue;
         }
+        const double rate_a = kernel::differential::curvature_rate(
+            surface_a, sample.uv_a.X(), sample.uv_a.Y(), sample.a, across);
+        const double rate_b = kernel::differential::curvature_rate(
+            surface_b, sample.uv_b.X(), sample.uv_b.Y(), sample.b, across);
+        if (std::isfinite(rate_a) && std::isfinite(rate_b)) {
+            output.max_rate_gap = std::max(output.max_rate_gap, std::abs(rate_a-normal_sign_b*rate_b));
+            ++output.rate_samples;
+        }
         const double difference = std::abs(curvature_a - curvature_b);
         /* Relative to how curved the surfaces are here, not only across the
            edge: where both across-curvatures vanish (a round's end section)
@@ -420,6 +431,8 @@ void write_edge_metrics(
     json.key("max_angle_degrees").number(value.max_angle);
     json.key("max_curvature_ratio").number(value.max_ratio);
     json.key("max_curvature_gap").number(value.max_curvature_gap);
+    json.key("curvature_rate_samples").integer(static_cast<long long>(value.rate_samples));
+    json.key("max_curvature_rate_gap").number(value.rate_samples ? value.max_rate_gap : kNaN);
     json.key("curvature_a").number(value.curvature_a);
     json.key("curvature_b").number(value.curvature_b);
     json.key("worst_gap_point").point(value.gap_point);

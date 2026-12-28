@@ -13,6 +13,9 @@ core::ShapeId fillet(
     const std::size_t* edge_indices,
     std::size_t edge_count);
 
+core::ShapeId variable_fillet(core::Session& session, core::ShapeId shape,
+    std::size_t edge, const double* law, std::size_t count);
+
 core::ShapeId chamfer(
     core::Session& session,
     core::ShapeId shape,

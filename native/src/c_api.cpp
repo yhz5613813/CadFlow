@@ -269,6 +269,15 @@ unsigned long long cadflow_revolve(
     });
 }
 
+unsigned long long cadflow_variable_fillet(cad_session_t handle, unsigned long long shape,
+    size_t edge, const double* law, size_t count) {
+    return cadflow::core::guarded([&] {
+        return with_session(handle, [&](Session& session) {
+            return cadflow::kernel::variable_fillet(session, shape, edge, law, count);
+        });
+    });
+}
+
 unsigned long long cadflow_fillet(
     cad_session_t handle,
     unsigned long long shape,

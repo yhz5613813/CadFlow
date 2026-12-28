@@ -1,6 +1,6 @@
 [project]
 name = "cadflow"
-version = "0.2.0"
+version = "0.2.0+surfacing.3"
 description = "CadFlow Python frontend with a session-oriented C++ backend"
 readme = "README.md"
 license = "MIT"
@@ -39,8 +39,10 @@ build-backend = "setuptools.build_meta"
 test = ["pytest>=7.0", "ezdxf>=1.3,<2"]
 collision = ["python-fcl>=0.7.0.11"]
 inspect = ["matplotlib>=3.7.0"]
+dynamics = ["mujoco>=3.2,<5"]
 
 [project.scripts]
+cadflow-studio = "cadflow.studio:main"
 cadflow-evolve = "cadflow._engine.tools.evolution:main"
 cadflow-make-export = "cadflow._engine.tools.make_export:main"
 cadflow-auto-docs = "cadflow._engine.tools.auto_docs_gen:main"
@@ -54,6 +56,7 @@ include-package-data = true
 where = ["python"]
 
 [tool.setuptools.package-data]
+"cadflow.studio" = ["*.html", "*.js", "*.css"]
 "cadflow" = ["*.so", "*.dylib", "*.dll", "include/*.h", "py.typed"]
 "cadflow._engine.exchange.scene" = ["contracts/**/*.json", "contracts/**/*.md"]
 

@@ -6,6 +6,7 @@
 #ifdef CADFLOW_WITH_OCCT
 
 #include <BRepAdaptor_Surface.hxx>
+#include <Standard_Failure.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
@@ -87,6 +88,33 @@ inline double normal_curvature(
         return kNaN;
     }
     return (e2 * a * a + 2.0 * f2 * a * b + g2 * b * b) / first;
+}
+
+/* Arc-length derivative of signed normal curvature in a normal section.
+   The section has zero tangential acceleration at contact. Cancel the
+   tangential component of D2[w,w] with the second UV derivative; omitting
+   this correction makes D3 depend on the support's parameterization. */
+inline double curvature_rate(const BRepAdaptor_Surface& surface, double u, double v,
+                             const LocalGeometry& g, const gp_Vec& direction) {
+    double a, b;
+    if (!g.regular || !parameter_direction(g, direction, a, b)) return kNaN;
+    const double speed = (g.du*a + g.dv*b).Magnitude();
+    if (!(speed > 1e-12)) return kNaN;
+    a /= speed;
+    b /= speed;
+    const gp_Vec accel = g.duu*(a*a) + g.duv*(2*a*b) + g.dvv*(b*b);
+    double c, d;
+    if (!parameter_direction(g, -accel, c, d)) return kNaN;
+    gp_Pnt p;
+    gp_Vec du, dv, uu, vv, uv, uuu, vvv, uuv, uvv;
+    try {
+        surface.D3(u, v, p, du, dv, uu, vv, uv, uuu, vvv, uuv, uvv);
+    } catch (const Standard_Failure&) {
+        return kNaN;
+    }
+    const gp_Vec cubic = uuu*(a*a*a) + uuv*(3*a*a*b) + uvv*(3*a*b*b) + vvv*(b*b*b);
+    const gp_Vec correction = uu*(a*c) + uv*(a*d+b*c) + vv*(b*d);
+    return g.normal.Dot(cubic + correction*3.0);
 }
 
 struct PrincipalCurvature {

@@ -8,6 +8,8 @@
 #ifdef CADFLOW_WITH_OCCT
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepOffset_Mode.hxx>
 #include <GeomAbs_JoinType.hxx>
@@ -92,6 +94,42 @@ ShapeId fillet(
     (void)edge_indices;
     (void)edge_count;
     throw std::runtime_error("fillet requires the OCCT backend");
+#endif
+}
+
+ShapeId variable_fillet(core::Session& session, ShapeId id, std::size_t edge,
+                        const double* law, std::size_t count) {
+    if (!law || count < 2 || count > 128 || law[0] != 0 || law[2*count-2] != 1) {
+        throw std::invalid_argument("need 2–128 radius stations spanning [0, 1]");
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        const double t = law[2*i], r = law[2*i+1];
+        if (!std::isfinite(t) || (i && t <= law[2*i-2]) || !std::isfinite(r) || r <= 0) {
+            throw std::invalid_argument("stations must increase and radii must be finite and positive");
+        }
+    }
+#ifdef CADFLOW_WITH_OCCT
+    const Shape& source = core::get_shape(session, id);
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(source.native, TopAbs_EDGE, edges);
+    selected_indices(&edge, 1, edges.Extent(), false);
+    BRepFilletAPI_MakeFillet builder(source.native);
+    TColgp_Array1OfPnt2d stations(1, static_cast<int>(count));
+    for (std::size_t i = 0; i < count; ++i) {
+        stations.SetValue(static_cast<int>(i+1), gp_Pnt2d(law[2*i], law[2*i+1]));
+    }
+    builder.Add(stations, TopoDS::Edge(edges(static_cast<int>(edge+1))));
+    if (builder.NbContours() != 1) throw std::runtime_error("no unique fillet contour");
+    builder.Build();
+    if (!builder.IsDone() || builder.Shape().IsNull() || !BRepCheck_Analyzer(builder.Shape()).IsValid()) {
+        throw std::runtime_error("variable fillet failed validation");
+    }
+    Shape output {Shape::Kind::Fillet, law[1], 0, 0, id, 0};
+    output.native = builder.Shape();
+    return core::store(session, std::move(output));
+#else
+    (void)session; (void)id; (void)edge;
+    throw std::runtime_error("variable fillet requires the OCCT backend");
 #endif
 }
 

@@ -158,7 +158,7 @@ def test_blend_rejects_invalid_requests() -> None:
         with pytest.raises(cad.NativeError, match="boundary edge of its face"):
             model.blend_surface(face_a, edge_b, face_b, edge_b)
         with pytest.raises(ValueError, match="G0"):
-            model.blend_surface(face_a, edge_a, face_b, edge_b, continuity="G3")
+            model.blend_surface(face_a, edge_a, face_b, edge_b, continuity="G4")
         with pytest.raises(cad.NativeError, match="tension"):
             model.blend_surface(face_a, edge_a, face_b, edge_b, tension=-1.0)
         with pytest.raises(cad.NativeError, match="tolerance"):

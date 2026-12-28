@@ -640,11 +640,14 @@ def test_render_entity_map_rejects_empty_duplicate_and_invalid_options(tmp_path)
 
 def test_render_region_does_not_mutate_cached_model_geometry(tmp_path):
     model = _model()
-    before = model.summary()
+    from copy import deepcopy
+    before = deepcopy(model.summary())
 
     render_region_rpath(model, ["face:0"], tmp_path / "highlight.png", dpi=60)
 
     after = model.summary()
-    assert after["bounding_box"] == pytest.approx(before["bounding_box"])
+    assert after["bounding_box"].keys() == before["bounding_box"].keys()
+    for key, value in before["bounding_box"].items():
+        assert after["bounding_box"][key] == pytest.approx(value)
     assert after["volume"] == pytest.approx(before["volume"])
     assert after["surface_area"] == pytest.approx(before["surface_area"])

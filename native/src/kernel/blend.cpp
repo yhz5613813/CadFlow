@@ -41,8 +41,8 @@ namespace cadflow::kernel {
 namespace {
 
 void validate_side(const BlendSide& side, const char* name) {
-    if (side.continuity < 0 || side.continuity > 2) {
-        throw std::invalid_argument(std::string(name) + " continuity must be 0, 1, or 2");
+    if (side.continuity < 0 || side.continuity > 3) {
+        throw std::invalid_argument(std::string(name) + " continuity must be 0, 1, 2, or 3");
     }
     if (!(side.tension >= 0.0) || !std::isfinite(side.tension)) {
         throw std::invalid_argument(
@@ -104,7 +104,7 @@ public:
         return abscissa.Parameter();
     }
 
-    Frame frame(double fraction) const { return frame_at(parameter(fraction)); }
+    Frame frame(double fraction, int order) const { return frame_at(parameter(fraction), order); }
 
     gp_Pnt point(double fraction) const { return curve_.Value(parameter(fraction)); }
 
@@ -122,7 +122,7 @@ private:
         return local;
     }
 
-    Frame frame_at(double t) const {
+    Frame frame_at(double t, int order) const {
         gp_Vec tangent;
         const LocalGeometry local = geometry(t, tangent);
         gp_Vec out = local.normal.Crossed(tangent) * out_sign_;
@@ -135,6 +135,13 @@ private:
         output.curvature = differential::normal_curvature(local, out);
         if (!std::isfinite(output.curvature)) {
             throw std::runtime_error(name_ + " support curvature is undefined");
+        }
+        if (order == 3) {
+            const gp_Pnt2d uv = pcurve_.Value(t);
+            output.rate = differential::curvature_rate(surface_, uv.X(), uv.Y(), local, out);
+            if (!std::isfinite(output.rate)) {
+                throw std::runtime_error(name_ + " support has no regular third derivative");
+            }
         }
         return output;
     }
@@ -193,8 +200,27 @@ private:
    evenly along a straight bridge. */
 void hermite_poles(
     const Frame& a, const Frame& b, int continuity_a, int continuity_b,
-    double factor_a, double factor_b, gp_Pnt output[6]) {
+    double factor_a, double factor_b, gp_Pnt* output) {
     const double chord = a.point.Distance(b.point);
+    if (continuity_a == 3 || continuity_b == 3) {
+        // At either end walk inward. For degree 7 the first three forward
+        // differences are the first, second and third derivatives divided by 7, 42 and 210. Use constant parameter
+        // speed through second order, prescribing only normal third order.
+        auto end = [&](const Frame& frame, const Frame& other, int order,
+                       double factor, int i, int step) {
+            const double speed = factor*chord;
+            const gp_Vec first = order ? frame.out*(speed/7) : gp_Vec(frame.point, other.point)/7;
+            const gp_Vec second = frame.normal*(order >= 2 ? frame.curvature*speed*speed/42 : 0);
+            const gp_Vec third = frame.normal*(order == 3 ? frame.rate*speed*speed*speed/210 : 0);
+            output[i] = frame.point;
+            output[i+step] = frame.point.Translated(first);
+            output[i+2*step] = frame.point.Translated(first*2 + second);
+            output[i+3*step] = frame.point.Translated(first*3 + second*3 + third);
+        };
+        end(a, b, continuity_a, factor_a, 0, 1);
+        end(b, a, continuity_b, factor_b, 7, -1);
+        return;
+    }
     auto near_end = [&](const Frame& frame, const Frame& other, int continuity,
                         double factor, gp_Pnt& first, gp_Pnt& second) {
         if (continuity == 0) {
@@ -219,7 +245,7 @@ void hermite_poles(
 
 /* de Casteljau evaluation of a Bezier vector polynomial with `count` coefficients. */
 gp_Vec bezier_value(const gp_Vec* coefficients, int count, double t) {
-    gp_Vec work[6];
+    gp_Vec work[7];
     for (int i = 0; i < count; ++i) work[i] = coefficients[i];
     for (int level = count - 1; level > 0; --level) {
         for (int i = 0; i < level; ++i) work[i] = work[i] * (1.0 - t) + work[i + 1] * t;
@@ -229,11 +255,11 @@ gp_Vec bezier_value(const gp_Vec* coefficients, int count, double t) {
 
 /* Scale-free minimum-variation fairness L^3 * integral (d kappa / ds)^2 ds:
    the class-A criterion for a curvature profile that rises and falls once. */
-double fairness(const gp_Pnt poles[6]) {
-    gp_Vec first[5];
-    gp_Vec second[4];
-    for (int i = 0; i < 5; ++i) first[i] = gp_Vec(poles[i], poles[i + 1]) * 5.0;
-    for (int i = 0; i < 4; ++i) second[i] = (first[i + 1] - first[i]) * 4.0;
+double fairness(const gp_Pnt* poles, int degree) {
+    gp_Vec first[7];
+    gp_Vec second[6];
+    for (int i = 0; i < degree; ++i) first[i] = gp_Vec(poles[i], poles[i + 1]) * degree;
+    for (int i = 0; i < degree-1; ++i) second[i] = (first[i + 1] - first[i]) * (degree-1);
     constexpr int samples = 64;
     double previous_kappa = 0.0;
     double previous_s = 0.0;
@@ -242,8 +268,8 @@ double fairness(const gp_Pnt poles[6]) {
     double previous_speed = 0.0;
     for (int j = 0; j <= samples; ++j) {
         const double t = static_cast<double>(j) / samples;
-        const gp_Vec d1 = bezier_value(first, 5, t);
-        const gp_Vec d2 = bezier_value(second, 4, t);
+        const gp_Vec d1 = bezier_value(first, degree, t);
+        const gp_Vec d2 = bezier_value(second, degree-1, t);
         const double speed = d1.Magnitude();
         if (!(speed > 1.0e-300)) return std::numeric_limits<double>::infinity();
         const double kappa = d1.Crossed(d2).Magnitude() / (speed * speed * speed);
@@ -264,7 +290,7 @@ double fairness(const gp_Pnt poles[6]) {
 
 void section_poles(
     const Frame& a, const Frame& b, int continuity_a, int continuity_b,
-    double tension_a, double tension_b, gp_Pnt output[6]) {
+    double tension_a, double tension_b, gp_Pnt* output) {
     if (!(a.point.Distance(b.point) > 1.0e-12)) {
         throw std::invalid_argument(
             "blend supports touch along the edges; the bridge would be degenerate");
@@ -276,7 +302,8 @@ Handle(Geom_BSplineSurface) build_surface(
     const BlendFrameSource& source, double first, double last,
     int continuity_a, double tension_a, int continuity_b, double tension_b,
     std::size_t sections) {
-    std::vector<std::vector<gp_Pnt>> rows(6, std::vector<gp_Pnt>(sections));
+    const int count = continuity_a == 3 || continuity_b == 3 ? 8 : 6;
+    std::vector<std::vector<gp_Pnt>> rows(count, std::vector<gp_Pnt>(sections));
     Handle(TColStd_HArray1OfReal) parameters =
         new TColStd_HArray1OfReal(1, static_cast<int>(sections));
     for (std::size_t i = 0; i < sections; ++i) {
@@ -285,10 +312,10 @@ Handle(Geom_BSplineSurface) build_surface(
             : first + (last - first) * static_cast<double>(i) / static_cast<double>(sections - 1);
         parameters->SetValue(static_cast<int>(i) + 1, s);
         const BlendFrames frames = source(s);
-        gp_Pnt poles[6];
+        gp_Pnt poles[8];
         section_poles(
             frames.first, frames.second, continuity_a, continuity_b, tension_a, tension_b, poles);
-        for (int row = 0; row < 6; ++row) {
+        for (int row = 0; row < count; ++row) {
             rows[row][i] = poles[row];
         }
     }
@@ -313,8 +340,8 @@ Handle(Geom_BSplineSurface) build_surface(
             throw std::runtime_error("blend rows produced incompatible interpolations");
         }
     }
-    TColgp_Array2OfPnt poles(1, 6, 1, reference->NbPoles());
-    for (int row = 0; row < 6; ++row) {
+    TColgp_Array2OfPnt poles(1, count, 1, reference->NbPoles());
+    for (int row = 0; row < count; ++row) {
         for (int column = 1; column <= reference->NbPoles(); ++column) {
             poles.SetValue(row + 1, column, curves[row]->Pole(column));
         }
@@ -323,11 +350,11 @@ Handle(Geom_BSplineSurface) build_surface(
     u_knots.SetValue(1, 0.0);
     u_knots.SetValue(2, 1.0);
     TColStd_Array1OfInteger u_mults(1, 2);
-    u_mults.SetValue(1, 6);
-    u_mults.SetValue(2, 6);
+    u_mults.SetValue(1, count);
+    u_mults.SetValue(2, count);
     return new Geom_BSplineSurface(
         poles, u_knots, reference->Knots(), u_mults, reference->Multiplicities(),
-        5, reference->Degree());
+        count-1, reference->Degree());
 }
 
 /* Worst boundary deviation of the surface from the frame points, sampled
@@ -387,11 +414,11 @@ double optimal_tension(
     auto cost = [&](double factor) {
         double total = 0.0;
         for (const auto& [frame_a, frame_b] : probes) {
-            gp_Pnt poles[6];
+            gp_Pnt poles[8];
             hermite_poles(
                 frame_a, frame_b, continuity_a, continuity_b,
                 fixed_a > 0.0 ? fixed_a : factor, fixed_b > 0.0 ? fixed_b : factor, poles);
-            total += fairness(poles);
+            total += fairness(poles, continuity_a == 3 || continuity_b == 3 ? 7 : 5);
         }
         return total / static_cast<double>(probes.size())
             + 1.0e-6 * (factor - 1.0) * (factor - 1.0);
@@ -501,7 +528,7 @@ BlendGeometry blend_geometry(
         flip_b = crossed < straight;
     }
     const BlendFrameSource source = [&](double s) {
-        return BlendFrames(a.frame(s), b.frame(flip_b ? 1.0 - s : s));
+        return BlendFrames(a.frame(s, continuity_a), b.frame(flip_b ? 1.0 - s : s, continuity_b));
     };
     const bool auto_a = continuity_a != 0 && tension_a == 0.0;
     const bool auto_b = continuity_b != 0 && tension_b == 0.0;

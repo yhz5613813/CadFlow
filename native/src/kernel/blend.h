@@ -21,7 +21,7 @@ namespace cadflow::kernel {
 struct BlendSide {
     core::ShapeId face {0};
     core::ShapeId edge {0};
-    /* 0 = G0 (position), 1 = G1 (tangent), 2 = G2 (curvature). */
+    /* 0 = G0 (position), 1 = G1 (tangent), 2 = G2 (curvature), 3 = curvature rate. */
     int continuity {2};
     /* Handle-length factor; 0 picks the single factor that minimizes
        curvature variation over the whole blend. */
@@ -39,7 +39,7 @@ struct BlendOptions {
 };
 
 /* Bridge two boundary edges of two faces with a surface whose cross sections
-   are quintic Hermite curves matching each support face to the requested
+   are quintic or septic Hermite curves matching each support face to the requested
    order. Returns a session face. */
 core::ShapeId blend_surface(
     core::Session& session,
@@ -62,6 +62,7 @@ struct BlendFrame {
     gp_Vec out;
     /* Normal curvature of the support along `out`, signed against `normal`. */
     double curvature {0.0};
+    double rate {0.0};
 };
 
 /* Frames on side A and side B of the section at one blend parameter. */

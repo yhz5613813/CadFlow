@@ -139,6 +139,27 @@ class Shape:
             curvature_ratio_tolerance=curvature_ratio_tolerance,
         )
 
+    def curvature_rate_with(self, other: "Shape", *, rate_tolerance: float, samples: int = 64,
+                            position_tolerance: float = 1e-5, angle_tolerance_degrees: float = 1e-3,
+                            curvature_tolerance: float = 1e-5) -> dict:
+        """Check sampled cross-boundary normal-section jets, not global C3.
+
+        Absolute rate tolerance is in inverse model units squared. Refuse
+        partial matches, singular samples and missing third derivatives.
+        """
+        if any(not isfinite(x) or x <= 0 for x in (rate_tolerance, curvature_tolerance)):
+            raise ValueError("curvature and rate tolerances must be finite and positive")
+        report = self.continuity_with(other, samples=samples, position_tolerance=position_tolerance,
+                                      angle_tolerance_degrees=angle_tolerance_degrees)
+        for edge in report['edges']:
+            edge['rate_ok'] = (edge['valid_samples'] == samples == edge['curvature_rate_samples']
+                               and edge['max_gap'] <= position_tolerance
+                               and edge['max_angle_degrees'] <= angle_tolerance_degrees
+                               and edge['max_curvature_gap'] <= curvature_tolerance
+                               and edge['max_curvature_rate_gap'] <= rate_tolerance)
+        report['ok'] = bool(report['edges']) and all(e['rate_ok'] for e in report['edges'])
+        return report
+
     def curvature_samples(self, u_count: int = 16, v_count: int = 16) -> list[dict[str, object]]:
         """Exact principal curvatures and directions on this face's UV grid."""
         return self._session.curvature_samples(self._handle, u_count, v_count)
@@ -303,6 +324,14 @@ class Model:
             self.session.bezier_surface(points, weights=weights),
         )
 
+    def fair_bezier_surface(self, points, *, max_deviation: float, preserve: int = 2,
+                            strength: float = 1.0) -> Shape:
+        """Fair a polynomial Bézier patch, locking all four boundary jets."""
+        from .fairing import fair_bezier_net
+        result = fair_bezier_net(points, max_deviation=max_deviation, preserve=preserve,
+                                 strength=strength)
+        return self.bezier_surface(result.poles.tolist())
+
     def fit_surface(
         self,
         points: Sequence[Sequence[Sequence[float]]],
@@ -349,6 +378,11 @@ class Model:
             self.session,
             self.session.revolve(profile._handle, origin, axis, degrees),
         )
+
+    def variable_fillet(self, shape: Shape, edge: int, stations: Sequence[tuple[float,float]]) -> Shape:
+        """G1 rolling fillet. Supply increasing (relative spine parameter, radius) pairs."""
+        self._same_model(shape)
+        return Shape(self.session, self.session.variable_fillet(shape._handle, edge, stations))
 
     def fillet(
         self,
@@ -512,10 +546,10 @@ class Model:
         """Bridge a boundary edge of one face to a boundary edge of another.
 
         Each side meets its support face with ``"G0"`` (position), ``"G1"``
-        (tangent plane), or ``"G2"`` (curvature) continuity; pass a pair to
-        choose per side. Cross sections are quintic Hermite curves built from
-        the exact support position, tangent plane, and normal curvature, so
-        G2 is matched analytically rather than by fitting. ``tension`` fixes
+        (tangent plane), ``"G2"`` (curvature) or ``"G3"`` (normal-section
+        curvature rate). Either G3 end selects seventh-degree sections instead
+        of quintics. Verify both boundaries with ``curvature_rate_with``;
+        interpolation and STEP translation introduce errors. ``tension`` fixes
         the handle-length factor per side (1.0 spaces the poles evenly along a
         straight bridge); ``None`` picks the factor that minimizes curvature
         variation over the whole blend. Sections double until the boundary
@@ -530,11 +564,11 @@ class Model:
         )
         if len(levels) != 2 or len(tensions) != 2:
             raise ValueError("continuity and tension take one value or a pair")
-        orders = {"G0": 0, "G1": 1, "G2": 2}
+        orders = {"G0": 0, "G1": 1, "G2": 2, "G3": 3}
         try:
             order_a, order_b = (orders[str(level).upper()] for level in levels)
         except KeyError:
-            raise ValueError("continuity must be 'G0', 'G1', or 'G2'") from None
+            raise ValueError("continuity must be 'G0', 'G1', 'G2', or 'G3'") from None
         return Shape(self.session, self.session.blend_surface(
             face_a._handle, edge_a._handle, face_b._handle, edge_b._handle,
             continuity_a=order_a, continuity_b=order_b,
@@ -635,13 +669,13 @@ class Model:
             "frontend": [
                 "primitives", "profiles", "sketch", "workplane", "features",
                 "booleans", "transforms", "inspection", "exchange", "feedback",
-                "surface_analysis",
+                "surface_analysis", "fair_bezier_surface", "curvature_rate_with",
             ],
             "native_operations": sorted(
                 operation for operation in (
                 "box", "cylinder", "sphere", "cone", "polyline", "circle_profile",
                     "arc", "interpolate", "helix", "closed_wire", "face", "bspline", "extrude", "revolve",
-                    "loft", "sweep", "fillet", "chamfer", "shell", "cut", "union",
+                    "loft", "sweep", "fillet", "variable_fillet", "chamfer", "shell", "cut", "union",
                     "twisted_sweep", "ruled_surface", "filling_surface", "gordon_surface",
                     "sew", "shell_to_solid", "intersect", "translate", "rotate", "mirror", "scale",
                     "import_step", "import_brep", "import_stl", "subshapes", "free_boundaries",

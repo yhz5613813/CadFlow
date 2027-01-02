@@ -1440,6 +1440,62 @@ row = repeat(moved, (1, 0, 0), 2, WIDTH)
                 self.assertEqual(node["direct_parameters"], {"height": "LIFT"})
                 self.assertNotIn("parameter_affines", node)
 
+    def test_fixed_operand_comprehension_keeps_constructor_dependencies(self):
+        rows = "[(6, -1, 0), (5, 0, 4), (4, 1, 9)]"
+        profiles = f"rings = [m.circle_profile(r, (x, 0, z)) for r, x, z in {rows}]"
+        loft = "\npart = m.loft(rings, solid=True, ruled=False)"
+        values = dict(A=1, B=2)
+
+        def capture(script):
+            with TemporaryDirectory() as folder, cad.Model() as model:
+                entry = Path(folder) / "operands.py"
+                entry.write_text(script, encoding="utf8")
+                refs = _CaptureReferences(values, entry)
+                inputs = _capture_inputs.set((refs.declared, str(entry)))
+                token = _model_references.set(refs)
+                namespace = dict(values, m=model, opaque=lambda x: x, __name__="__main__")
+                try:
+                    exec(compile(script, str(entry), "exec"), namespace)
+                finally:
+                    _model_references.reset(token)
+                    _capture_inputs.reset(inputs)
+                params = [dict(name=k, value=v) for k, v in values.items()]
+                return cad.design_record(namespace["part"], parameters=params, references=refs)["nodes"]
+
+        nodes = capture(profiles + loft)
+        self.assertEqual(nodes[-1]["inputs"], [n["id"] for n in nodes[:-1]])
+        self.assertFalse(any("untraced_parameters" in n for n in nodes))
+        nodes = capture(profiles.replace("(x, 0, z)", "(x, B, z)") + loft)
+        for node in nodes[:-1]:
+            self.assertEqual(node["parameter_refs"]["center.1"], ["B"])
+        self.assertNotIn("untraced_parameters", nodes[-1])
+
+        alternate = "def alternate_profile(r, center):\n    return m.circle_profile(r + 1, center)\n"
+        selected = alternate + "f = {1: m.circle_profile}.get(A, alternate_profile)\n"
+        indirect = profiles.replace("m.circle_profile", "f")
+        self.assertIn("A", capture(selected + indirect + loft)[-1]["untraced_parameters"])
+
+        planes = "plane1 = m.workplane()\nplane2 = m.workplane(origin=(2, 0, 0))\n"
+        on_plane = profiles.replace("m.circle_profile", "wp.circle_profile") + loft
+        chosen = capture(planes + "wp = {1: plane1}.get(A, plane2)\n" + on_plane)
+        self.assertIn("A", chosen[-1]["untraced_parameters"])
+        fixed = capture("wp = m.workplane()\n" + on_plane)
+        self.assertNotIn("untraced_parameters", fixed[-1])
+
+        for script in (
+            "f = opaque(m.circle_profile)\n" + indirect + loft,
+            profiles.replace("r, x, z in", "r, A, z in").replace("(x, 0, z)", "(A, 0, z)") + loft,
+            profiles + "\nrings = rings[::A]" + loft,
+            profiles + "\nif A < 0: rings.reverse()" + loft,
+            profiles[:-1] + " if A > 0]" + loft,
+            profiles.replace(rows, f"opaque({rows})") + loft,
+            profiles.replace("m.circle_profile(r, (x, 0, z))", "opaque(m.circle_profile(r, (x, 0, z)))") + loft,
+            profiles + loft.replace("ruled=False", "ruled=bool(A < 0)"),
+            f"part = m.polyline([(x, opaque(0), z) for r, x, z in {rows}])",
+        ):
+            with self.subTest(script=script):
+                self.assertIn("A", capture(script)[-1].get("untraced_parameters", ()))
+
 
 if __name__ == "__main__":
     unittest.main()

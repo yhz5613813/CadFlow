@@ -982,13 +982,14 @@ def record_operation_if_active(
     }:
         # These builders supply flat, ordered geometry operands. Repeated
         # single-output producers are occurrences, not extra DAG edges.
-        input_nodes = []
-        for shape in input_list:
-            found = _graph_node_and_id(shape)
-            if found is None:
-                raise ValueError(f"{op} requires a graph reference for each operand")
-            input_nodes.append(found[0])
-        if any(node.output_count != 1 for node in input_nodes):
+        found = [_graph_node_and_id(shape) for shape in input_list]
+        if None in found and op != "make_loft_rsolid":
+            raise ValueError(f"{op} requires a graph reference for each operand")
+        input_nodes = [item[0] for item in found if item is not None]
+        if None in found:
+            # A loft may use profiles made before the session opened.
+            input_nodes = _extract_input_nodes(input_list)
+        elif any(node.output_count != 1 for node in input_nodes):
             # An input node alone cannot identify a selected output or the
             # order in which the caller supplied several of its slots.
             numeric_params["input_refs"] = [

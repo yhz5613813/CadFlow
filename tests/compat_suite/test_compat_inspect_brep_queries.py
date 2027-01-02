@@ -645,6 +645,7 @@ def test_render_region_does_not_mutate_cached_model_geometry(tmp_path):
     render_region_rpath(model, ["face:0"], tmp_path / "highlight.png", dpi=60)
 
     after = model.summary()
-    assert after["bounding_box"] == pytest.approx(before["bounding_box"])
+    for corner, value in before["bounding_box"].items():
+        assert after["bounding_box"][corner] == pytest.approx(value)
     assert after["volume"] == pytest.approx(before["volume"])
     assert after["surface_area"] == pytest.approx(before["surface_area"])

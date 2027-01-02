@@ -414,6 +414,10 @@ PUBLIC_API_COVERAGE: Dict[str, Dict[str, str]] = {
         "status": "replayable",
         "op": "make_bezier_surface_rface",
     },
+    "make_bspline_surface_rface": {
+        "status": "replayable",
+        "op": "make_bspline_surface_rface",
+    },
     "fit_point_grid_rface": {"status": "replayable", "op": "fit_point_grid_rface"},
     "make_ruled_surface_rface": {
         "status": "replayable",
@@ -562,6 +566,8 @@ CANONICAL_CORE_OP_SET: Tuple[str, ...] = (
     "make_chamfer_rsolid",
     "make_shell_rsolid",
     "make_bezier_surface_rface",
+    "make_bspline_surface_rface",
+    "make_trimmed_bspline_surface_rface",
     "fit_point_grid_rface",
     "make_ruled_surface_rface",
     "make_gordon_surface_rface",
@@ -1070,6 +1076,7 @@ def replay_model_json(json_str: str, *, strict: bool = True) -> List[Any]:
             graph,
             cast(Optional[Sequence[str]], explicit_leaf_ids),
             strict=strict,
+            expression_graph=payload["expression_graph"],
         )
     except Exception as e:
         raise_harness_error(
@@ -1219,6 +1226,25 @@ def _replay_primitive_or_simple(
             params["control_points"],
             weights=params.get("weights"),
             tag_prefix=cast(Optional[str], params.get("tag_prefix")),
+        )
+    if op_name in ("make_bspline_surface_rface", "make_trimmed_bspline_surface_rface"):
+        has_trims = bool(params.get("uv_outer") or params.get("uv_holes"))
+        if has_trims != (op_name == "make_trimmed_bspline_surface_rface"):
+            ctx.fail(f"Graph node '{node_id}' ({op_name}) has inconsistent UV trim data")
+        ctx.require_params(
+            node_id, op_name, params,
+            ("control_points", "u_degree", "v_degree", "u_knots", "v_knots", "u_mults", "v_mults"),
+        )
+        if node.param_exprs.keys() - {"control_points", "weights"}:
+            ctx.fail(f"Graph node '{node_id}' ({op_name}) only supports expressions in control_points and weights")
+        if "weights" in node.param_exprs and node.params.get("weights") is None:
+            ctx.fail(f"Graph node '{node_id}' ({op_name}) has expressions but no weight grid")
+        return ops.make_bspline_surface_rface(
+            params["control_points"], u_degree=params["u_degree"], v_degree=params["v_degree"],
+            u_knots=params["u_knots"], v_knots=params["v_knots"],
+            u_mults=params["u_mults"], v_mults=params["v_mults"],
+            uv_outer=params.get("uv_outer"), uv_holes=params.get("uv_holes"),
+            weights=params.get("weights"), tag_prefix=cast(Optional[str], params.get("tag_prefix")),
         )
     if op_name == "fit_point_grid_rface":
         ctx.require_params(
@@ -1946,6 +1972,48 @@ def _ordered_input_shapes(
     return resolved
 
 
+def _operand_shapes(
+    ctx: _ReplayContext, graph: OperationGraph, outputs: Dict[str, List[Any]], node: Any, params: Dict[str, Any]
+) -> List[Any]:
+    """Resolve occurrences before comparing counts. A node can supply several slots."""
+    if "input_refs" in params:
+        refs = params["input_refs"]
+        if not isinstance(refs, list):
+            ctx.fail(f"Graph node '{node.node_id}' ({node.op}) requires ordered input_refs")
+        for ref in refs:
+            slot = ref.get("output_slot") if isinstance(ref, dict) else None
+            if type(slot) is not int and not (type(slot) is float and slot.is_integer()):
+                ctx.fail(f"Graph node '{node.node_id}' ({node.op}) requires an integer output_slot")
+        shapes = _ordered_input_shapes(ctx, graph, outputs, node, params)
+        if {ref["node_id"] for ref in refs} != {source.node_id for source in node.inputs}:
+            ctx.fail(f"Graph node '{node.node_id}' ({node.op}) has incomplete input_refs")
+    elif node.op == "make_cut_rsolid":
+        # Legacy cuts use the first output of the body and every tool output.
+        shapes = _input_outputs(ctx, outputs, node, 0)[:1]
+        if not shapes:
+            return []
+        for index in range(1, len(node.inputs)):
+            shapes.extend(_input_outputs(ctx, outputs, node, index))
+    else:
+        # Legacy lofts, unions and intersections consume all outputs in order.
+        shapes = _all_input_outputs(ctx, outputs, node)
+
+    if node.op == "make_cut_rsolid":
+        count, actual = "tool_count", len(shapes) - 1
+    elif node.op == "make_loft_rsolid":
+        count, actual = "profile_count", len(shapes)
+    elif node.op in ("make_union_rsolid", "make_intersect_rsolid"):
+        count, actual = "input_count", len(shapes)
+    else:
+        if len(shapes) != 2:
+            ctx.fail(f"Graph node '{node.node_id}' ({node.op}) requires two face inputs")
+        return shapes
+    # A missing occurrence cannot be reconstructed from its count.
+    if count in params and params[count] != actual:
+        ctx.fail(f"Graph node '{node.node_id}' ({node.op}) ordered inputs do not match {count}")
+    return shapes
+
+
 def _resolve_tag_binding_targets(
     scope: AnyShape, binding: TagBinding
 ) -> List[AnyShape]:
@@ -2213,6 +2281,7 @@ def _execute_graph(
     leaf_node_ids: Optional[Sequence[str]] = None,
     *,
     strict: bool = True,
+    expression_graph: Any = None,
 ) -> List[Any]:
     ctx = _ReplayContext(strict=strict)
     if graph.node_count == 0:
@@ -2232,6 +2301,7 @@ def _execute_graph(
                 node,
                 output_slot=idx,
                 graph_id=graph.graph_id,
+                expression_graph=expression_graph,
             )
         if ctx.strict:
             _validate_replayed_topology_roles(graph, node, result_list)
@@ -3252,23 +3322,16 @@ def _execute_graph(
                         ctx.require_params(
                             node.node_id, op_name, params, ("tool_count",)
                         )
-                        if len(node.inputs) < 2:
+                        operands = _operand_shapes(ctx, graph, outputs, node, params)
+                        if len(operands) < 2:
                             if ctx.strict:
                                 ctx.fail(
                                     f"Graph node '{node.node_id}' ({op_name}) requires at least two inputs"
                                 )
                             continue
-                        body_list = _input_outputs(ctx, outputs, node, 0)
-                        tool_outputs: List[AnyShape] = []
-                        for index in range(1, len(node.inputs)):
-                            tool_outputs.extend(
-                                _input_outputs(ctx, outputs, node, index)
-                            )
-                        if not body_list or not tool_outputs:
-                            continue
                         result = ops.cut_rsolid(
-                            cast(Solid, body_list[0]),
-                            [cast(Solid, tool) for tool in tool_outputs],
+                            cast(Solid, operands[0]),
+                            cast(List[Solid], operands[1:]),
                             skip_non_intersecting=bool(
                                 _param(
                                     ctx,
@@ -3294,7 +3357,7 @@ def _execute_graph(
                             )
                         all_solids = [
                             cast(Solid, shape)
-                            for shape in _all_input_outputs(ctx, outputs, node)
+                            for shape in _operand_shapes(ctx, graph, outputs, node, params)
                         ]
                         if len(all_solids) >= 2:
                             result = ops.union_rsolid(
@@ -3339,7 +3402,7 @@ def _execute_graph(
                         )
                         all_solids = [
                             cast(Solid, shape)
-                            for shape in _all_input_outputs(ctx, outputs, node)
+                            for shape in _operand_shapes(ctx, graph, outputs, node, params)
                         ]
                         if len(all_solids) >= 2:
                             result = ops.intersect_rsolid(all_solids[0], all_solids[1:])
@@ -3351,45 +3414,18 @@ def _execute_graph(
                         continue
 
                     if op_name == "make_2d_cut_rface":
-                        face_outputs = _all_input_outputs(ctx, outputs, node)
-                        if len(face_outputs) >= 2:
-                            result = ops.make_2d_cut_rface(
-                                cast(Any, face_outputs[0]),
-                                cast(Any, face_outputs[1]),
-                            )
-                            _store_outputs(node, result)
-                        elif ctx.strict:
-                            ctx.fail(
-                                f"Graph node '{node.node_id}' ({op_name}) requires two face inputs"
-                            )
+                        left, right = _operand_shapes(ctx, graph, outputs, node, params)
+                        _store_outputs(node, ops.make_2d_cut_rface(left, right))
                         continue
 
                     if op_name == "make_2d_union_rface":
-                        face_outputs = _all_input_outputs(ctx, outputs, node)
-                        if len(face_outputs) >= 2:
-                            result = ops.make_2d_union_rface(
-                                cast(Any, face_outputs[0]),
-                                cast(Any, face_outputs[1]),
-                            )
-                            _store_outputs(node, result)
-                        elif ctx.strict:
-                            ctx.fail(
-                                f"Graph node '{node.node_id}' ({op_name}) requires two face inputs"
-                            )
+                        left, right = _operand_shapes(ctx, graph, outputs, node, params)
+                        _store_outputs(node, ops.make_2d_union_rface(left, right))
                         continue
 
                     if op_name == "make_2d_intersect_rface":
-                        face_outputs = _all_input_outputs(ctx, outputs, node)
-                        if len(face_outputs) >= 2:
-                            result = ops.make_2d_intersect_rface(
-                                cast(Any, face_outputs[0]),
-                                cast(Any, face_outputs[1]),
-                            )
-                            _store_outputs(node, result)
-                        elif ctx.strict:
-                            ctx.fail(
-                                f"Graph node '{node.node_id}' ({op_name}) requires two face inputs"
-                            )
+                        left, right = _operand_shapes(ctx, graph, outputs, node, params)
+                        _store_outputs(node, ops.make_2d_intersect_rface(left, right))
                         continue
 
                     if op_name == "make_face_from_wire_rface":
@@ -3502,7 +3538,7 @@ def _execute_graph(
                         ctx.require_params(
                             node.node_id, op_name, params, ("profile_count", "ruled")
                         )
-                        profile_outputs = _all_input_outputs(ctx, outputs, node)
+                        profile_outputs = _operand_shapes(ctx, graph, outputs, node, params)
                         if profile_outputs:
                             result = ops.loft_rsolid(
                                 cast(Any, profile_outputs),

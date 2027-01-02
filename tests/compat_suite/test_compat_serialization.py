@@ -319,6 +319,8 @@ class TestCoverageMatrix(unittest.TestCase):
             "make_chamfer_rsolid",
             "make_shell_rsolid",
             "make_bezier_surface_rface",
+            "make_bspline_surface_rface",
+            "make_trimmed_bspline_surface_rface",
             "fit_point_grid_rface",
             "make_ruled_surface_rface",
             "make_gordon_surface_rface",

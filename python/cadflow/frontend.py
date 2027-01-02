@@ -7,19 +7,34 @@ Python engine.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from math import isfinite
-from typing import Any, Sequence
+from dataclasses import dataclass, field, replace
+from math import atan2, degrees, hypot, isclose, isfinite
+from typing import Any, Mapping, Sequence
 
 from .native import NativeSession, ShapeHandle
 from .feedback import Diagnostic, OperationReport, OperationResult
-from .frame import Workplane
+from .frame import CoordinateFrame, WORLD_FRAME, Workplane, _dot
+from .design import _Operation, _record
+
+_RGB = tuple[float, float, float]
 
 
 @dataclass(frozen=True)
 class Shape:
     _session: NativeSession
     _handle: ShapeHandle
+    _design: _Operation | None = field(default=None, init=False, compare=False, repr=False)
+    _components: tuple[tuple[str, Shape], ...] = field(default=(), init=False, compare=False, repr=False)
+
+    @property
+    def components(self) -> dict[str, Shape]:
+        """Direct named children in their current placement, or {} without group metadata."""
+        return dict(self._components)
+
+    def design_record(self, **metadata: Any) -> dict[str, Any]:
+        """Return the portable construction DAG for this result, including its tools."""
+        from .design import design_record
+        return design_record(self, **metadata)
 
     @property
     def kind(self) -> str:
@@ -72,8 +87,66 @@ class Shape:
 
         Path(path).write_bytes(self.preview_glb(deflection))
 
-    def export_step(self, path: str) -> None:
-        self._session.export_step(self._handle, path)
+    def export_step(self, path: str, *, colors: Sequence[_RGB] | Mapping[str, _RGB] | None = None) -> None:
+        """Supply sRGB triples in solid traversal order or keyed by every direct group name."""
+        if colors is None:
+            self._session.export_step(self._handle, path)
+            return
+        if isinstance(colors, Mapping):
+            names = set(self.components)
+            if not names:
+                raise ValueError("Named STEP colors require a Model.group result")
+            if names != colors.keys():
+                raise ValueError(f"STEP component colors: missing {names - colors.keys()}, extra {colors.keys() - names}")
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from ._engine.geometry.kernel.ocp_export import write_colored_step
+
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "geometry.step"
+            self._session.export_step(self._handle, source)
+            if isinstance(colors, Mapping):
+                colors = [colors[name] for name in self.step_component_names(str(source))]
+            write_colored_step(source, path, colors)
+
+    def step_component_names(self, path: str) -> list[str]:
+        """Return direct group names in the supplied STEP's solid traversal order.
+
+        Multi-solid components repeat their name. Raise ValueError if placed
+        solid signatures do not give a complete one-to-one match.
+        """
+        if not self._components:
+            raise ValueError("STEP component names require a Model.group result")
+        model = Model(self._session)
+
+        def signature(solid: Shape) -> tuple[float, ...]:
+            return (*solid.center_of_mass, solid.volume, solid.area)
+
+        expected = []
+        for name, part in self._components:
+            solids = model.subshapes(part, 2)
+            if not solids:
+                raise ValueError(f"STEP component {name!r} has no solids")
+            expected.extend((name, signature(solid)) for solid in solids)
+        count = self.topology["solids"]
+        if count != len(expected):
+            raise ValueError(f"STEP group has {count} unique solids for {len(expected)} component solids")
+        restored = model.subshapes(model.import_step(path), 2)
+        if len(restored) != count:
+            raise ValueError(f"STEP round trip changed the solid count from {count} to {len(restored)}")
+
+        ordered = []
+        used = set()
+        for index, solid in enumerate(restored):
+            actual = signature(solid)
+            matches = [i for i, (_, values) in enumerate(expected)
+                       if all(isclose(a, b, rel_tol=1e-8, abs_tol=1e-6) for a, b in zip(actual, values))]
+            if len(matches) != 1 or matches[0] in used:
+                candidates = [expected[i][0] for i in matches]
+                raise ValueError(f"Cannot uniquely match STEP solid {index} at {actual[:3]} to components {candidates}")
+            used.add(matches[0])
+            ordered.append(expected[matches[0]][0])
+        return ordered
 
     def export_dxf(self, path: str, *, tolerance: float = 0.01) -> None:
         """Export this planar face's outer and inner machining contours to DXF."""
@@ -208,15 +281,19 @@ class Model:
         self.session = session or NativeSession()
         self._owns_session = session is None
 
+    @_record
     def box(self, width: float, depth: float, height: float) -> Shape:
         return Shape(self.session, self.session.box(width, depth, height))
 
+    @_record
     def cylinder(self, radius: float, height: float) -> Shape:
         return Shape(self.session, self.session.cylinder(radius, height))
 
+    @_record
     def sphere(self, radius: float) -> Shape:
         return Shape(self.session, self.session.sphere(radius))
 
+    @_record
     def cone(self, radius1: float, radius2: float, height: float) -> Shape:
         return Shape(self.session, self.session.cone(radius1, radius2, height))
 
@@ -229,6 +306,7 @@ class Model:
     def import_stl(self, path: str) -> Shape:
         return Shape(self.session, self.session.import_stl(path))
 
+    @_record
     def polyline(
         self,
         points: Sequence[Sequence[float]],
@@ -237,6 +315,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.polyline(points, closed=closed))
 
+    @_record
     def circle_profile(
         self,
         radius: float,
@@ -245,6 +324,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.circle_profile(radius, center, normal))
 
+    @_record
     def arc(
         self,
         start: Sequence[float],
@@ -253,6 +333,7 @@ class Model:
     ) -> Shape:
         return Shape(self.session, self.session.arc((start, middle, end)))
 
+    @_record
     def interpolate(
         self,
         points: Sequence[Sequence[float]],
@@ -269,6 +350,7 @@ class Model:
             ),
         )
 
+    @_record
     def helix(
         self,
         pitch: float,
@@ -282,16 +364,19 @@ class Model:
             self.session.helix(pitch, height, radius, center, direction),
         )
 
+    @_record
     def closed_wire(self, curves: Sequence[Shape]) -> Shape:
         """Join connected curves into one exact loop, without sampling them."""
         curves = tuple(curves)
         self._same_model(*curves)
         return Shape(self.session, self.session.closed_wire([curve._handle for curve in curves]))
 
+    @_record
     def face(self, wire: Shape) -> Shape:
         self._same_model(wire)
         return Shape(self.session, self.session.face(wire._handle))
 
+    @_record
     def bezier_surface(
         self,
         points: Sequence[Sequence[Sequence[float]]],
@@ -303,6 +388,7 @@ class Model:
             self.session.bezier_surface(points, weights=weights),
         )
 
+    @_record
     def fit_surface(
         self,
         points: Sequence[Sequence[Sequence[float]]],
@@ -328,15 +414,18 @@ class Model:
             ),
         )
 
+    @_record
     def bspline(self, control_points, *, degree, knots, multiplicities, weights=None, periodic=False) -> Shape:
         return Shape(self.session, self.session.bspline(
             control_points, degree=degree, knots=knots,
             multiplicities=multiplicities, weights=weights, periodic=periodic))
 
-    def extrude(self, profile: Shape, x: float, y: float, z: float) -> Shape:
+    @_record
+    def extrude(self, profile: Shape, x: float = 0, y: float = 0, z: float = 0) -> Shape:
         self._same_model(profile)
         return Shape(self.session, self.session.extrude(profile._handle, x, y, z))
 
+    @_record
     def revolve(
         self,
         profile: Shape,
@@ -350,6 +439,7 @@ class Model:
             self.session.revolve(profile._handle, origin, axis, degrees),
         )
 
+    @_record
     def fillet(
         self,
         shape: Shape,
@@ -366,6 +456,7 @@ class Model:
             ),
         )
 
+    @_record
     def chamfer(
         self,
         shape: Shape,
@@ -382,6 +473,7 @@ class Model:
             ),
         )
 
+    @_record
     def shell(
         self,
         shape: Shape,
@@ -403,6 +495,7 @@ class Model:
             ),
         )
 
+    @_record
     def loft(
         self,
         profiles: Sequence[Shape],
@@ -420,6 +513,7 @@ class Model:
             ),
         )
 
+    @_record
     def sweep(
         self,
         profile: Shape,
@@ -439,25 +533,30 @@ class Model:
             ),
         )
 
+    @_record
     def twisted_sweep(self, profile: Shape, distance: float, twist_degrees: float, *, origin=(0, 0, 0), axis=(0, 0, 1), guide_radius=1.0) -> Shape:
         self._same_model(profile)
         return Shape(self.session, self.session.twisted_sweep(
             profile._handle, distance, twist_degrees,
             origin=origin, axis=axis, guide_radius=guide_radius))
 
+    @_record
     def ruled_surface(self, edge_a: Shape, edge_b: Shape) -> Shape:
         self._same_model(edge_a, edge_b)
         return Shape(self.session, self.session.ruled_surface(edge_a._handle, edge_b._handle))
 
+    @_record
     def filling_surface(self, edges, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*edges)
         return Shape(self.session, self.session.filling_surface([edge._handle for edge in edges], tolerance=tolerance))
 
+    @_record
     def gordon_surface(self, profiles, guides, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*profiles, *guides)
         return Shape(self.session, self.session.gordon_surface(
             [value._handle for value in profiles], [value._handle for value in guides], tolerance=tolerance))
 
+    @_record
     def smooth_fillet(
         self,
         shape: Shape,
@@ -496,6 +595,7 @@ class Model:
             tolerance=tolerance,
         ))
 
+    @_record
     def blend_surface(
         self,
         face_a: Shape,
@@ -543,10 +643,12 @@ class Model:
             tolerance=tolerance, sections=sections, reverse_b=reverse_b,
         ))
 
+    @_record
     def sew(self, faces, *, tolerance: float = 1e-6) -> Shape:
         self._same_model(*faces)
         return Shape(self.session, self.session.sew([value._handle for value in faces], tolerance=tolerance))
 
+    @_record
     def shell_to_solid(self, shell: Shape) -> Shape:
         self._same_model(shell)
         return Shape(self.session, self.session.shell_to_solid(shell._handle))
@@ -567,14 +669,75 @@ class Model:
         self._same_model(shape)
         return tuple(Shape(self.session, value) for value in self.session.free_boundaries(shape._handle, tolerance=tolerance))
 
+    @_record
     def cut(self, body: Shape, tool: Shape) -> Shape:
         self._same_model(body, tool)
         return Shape(self.session, self.session.cut(body._handle, tool._handle))
 
+    def interference_pairs(self, shapes: Sequence[Shape]) -> list[tuple[int, int]]:
+        """Return zero-based pairs with common solid material, allowing boundary contact."""
+        shapes = tuple(shapes)
+        self._same_model(*shapes)
+        if any(not part.topology["solids"] for part in shapes):
+            raise ValueError("interference_pairs requires solid parts")
+        bounds = [part.bbox for part in shapes]
+        pairs = []
+        for i, a in enumerate(bounds):
+            for j in range(i + 1, len(bounds)):
+                b = bounds[j]
+                if any(min(a[k + 3], b[k + 3]) <= max(a[k], b[k]) for k in range(3)):
+                    continue
+                if self.intersect(shapes[i], shapes[j]).topology["solids"]:
+                    pairs.append((i, j))
+        return pairs
+
+    def group(self, components: Mapping[str, Shape], *, materials: Mapping[str, str] | None = None,
+              finishes: Mapping[str, str] | None = None) -> Shape:
+        """Group occurrences without fusion. Record only explicitly declared materials and finishes."""
+        def valid_text(value: str) -> bool:
+            # Match Studio's JavaScript length and trim (BOM is whitespace, NEL isn't).
+            return (isinstance(value, str) and len(value.encode("utf-16-le", "surrogatepass")) <= 512
+                    and all(ord(c) >= 32 for c in value)
+                    and any(c == "\x85" or (c != "\ufeff" and not c.isspace()) for c in value))
+
+        requirement = "nonblank string of at most 256 UTF-16 code units without U+0000–001F"
+        items = tuple(components.items())
+        if not items or any(not valid_text(name) for name, _ in items):
+            raise ValueError(f"group requires at least one component and a {requirement} for each name")
+        params: dict[str, Any] = {"component_names": [name for name, _ in items]}
+        for key, declarations in (("component_materials", materials), ("component_finishes", finishes)):
+            if declarations is None:
+                continue
+            if not isinstance(declarations, Mapping):
+                raise TypeError(f"{key} must map component names to designations")
+            for name, value in declarations.items():
+                if name not in components:
+                    raise ValueError(f"{key}: unknown component {name!r}")
+                if name in ("__proto__", "constructor", "prototype"):
+                    raise ValueError(f"{key}: reserved key {name!r}")
+                if not valid_text(value):
+                    raise ValueError(f"{key}: expected a {requirement} for {name!r}")
+            if declarations:
+                params[key] = dict(declarations)
+        result = self.compound([part for _, part in items])
+        object.__setattr__(result, "_components", items)
+        # Keep occurrence names paired with DAG inputs, even when two inputs share a node.
+        operation = result._design
+        object.__setattr__(result, "_design", replace(operation, params={**operation.params, **params}))
+        return result
+
+    @_record
+    def compound(self, shapes: Sequence[Shape]) -> Shape:
+        """Group placed shapes for export. Preserves individual bodies and does no Boolean fusion."""
+        self._same_model(*shapes)
+        return Shape(self.session, self.session.compound([shape._handle for shape in shapes]))
+
+    @_record
     def union(self, left: Shape, right: Shape) -> Shape:
         self._same_model(left, right)
         return Shape(self.session, self.session.union(left._handle, right._handle))
 
+    @_record
     def intersect(self, left: Shape, right: Shape) -> Shape:
         self._same_model(left, right)
         return Shape(self.session, self.session.intersect(left._handle, right._handle))
@@ -583,10 +746,45 @@ class Model:
         self._same_model(left, right)
         return self.session.distance(left._handle, right._handle)
 
+    def measure_along(self, first: Shape, second: Shape, direction: Sequence[float], *,
+                      frame: CoordinateFrame = WORLD_FRAME) -> dict[str, Any]:
+        """Measure directed envelope separation and spans in model units.
+
+        The direction is local to frame. Native bounds after alignment are subject
+        to kernel tolerances. A negative gap need not mean physical interference.
+        """
+        self._same_model(first, second)
+        vector = frame.vector(direction)
+        length = hypot(*vector)
+        if not length or not isfinite(length):
+            raise ValueError("direction must be finite and non-zero")
+        x, y, z = unit = tuple(v / length for v in vector)
+        offset = _dot(frame.origin, unit)
+        radial = hypot(x, y)
+
+        def interval(shape: Shape) -> dict[str, float]:
+            handle = shape._handle
+            if radial:
+                axis = (y / radial, -x / radial, 0)
+                handle = self.session.rotate(handle, (0, 0, 0), axis, degrees(atan2(radial, z)))
+            # Native compounds use geometry-based optimal bounds, including for curved solids.
+            bounds = self.session.bbox(self.session.compound([handle]))
+            low, high = bounds[2], bounds[5]
+            if not radial and z < 0:
+                low, high = -high, -low
+            return {"min": low - offset, "max": high - offset, "span": high - low}
+
+        a, b = interval(first), interval(second)
+        return {"first": a, "second": b, "signed_gap": b["min"] - a["max"]}
+
+    @_record
     def translate(self, shape: Shape, x: float, y: float, z: float) -> Shape:
         self._same_model(shape)
+        if shape._components:
+            return self.group({name: self.translate(part, x, y, z) for name, part in shape._components})
         return Shape(self.session, self.session.translate(shape._handle, x, y, z))
 
+    @_record
     def rotate(
         self,
         shape: Shape,
@@ -595,8 +793,11 @@ class Model:
         origin: tuple[float, float, float] = (0, 0, 0),
     ) -> Shape:
         self._same_model(shape)
+        if shape._components:
+            return self.group({name: self.rotate(part, degrees, axis, origin) for name, part in shape._components})
         return Shape(self.session, self.session.rotate(shape._handle, origin, axis, degrees))
 
+    @_record
     def mirror(
         self,
         shape: Shape,
@@ -604,8 +805,11 @@ class Model:
         origin: tuple[float, float, float] = (0, 0, 0),
     ) -> Shape:
         self._same_model(shape)
+        if shape._components:
+            return self.group({name: self.mirror(part, normal, origin) for name, part in shape._components})
         return Shape(self.session, self.session.mirror(shape._handle, origin, normal))
 
+    @_record
     def scale(
         self,
         shape: Shape,
@@ -613,6 +817,8 @@ class Model:
         center: tuple[float, float, float] = (0, 0, 0),
     ) -> Shape:
         self._same_model(shape)
+        if shape._components:
+            return self.group({name: self.scale(part, factor, center) for name, part in shape._components})
         return Shape(self.session, self.session.scale(shape._handle, factor, center))
 
     def workplane(
@@ -620,8 +826,9 @@ class Model:
         origin: Sequence[float] = (0, 0, 0),
         normal: Sequence[float] = (0, 0, 1),
         x_dir: Sequence[float] = (1, 0, 0),
+        *, label: str | None = None,
     ) -> Workplane:
-        return Workplane(origin, normal, x_dir, model=self)
+        return Workplane(origin, normal, x_dir, model=self, label=label)
 
     def sketch(self, name: str | None = None, *, workplane: Workplane | None = None):
         from .sketch_api import SketchDocument
@@ -647,7 +854,7 @@ class Model:
                     "import_step", "import_brep", "import_stl", "subshapes", "free_boundaries",
                     "face_properties", "continuity", "continuity_with",
                     "curvature_samples", "curvature_mesh", "surface_quality",
-                    "blend_surface", "smooth_fillet", "edges",
+                    "blend_surface", "smooth_fillet", "edges", "compound", "group", "measure_along",
                 ) if self.session is not None
             ),
             "selection": {"indices": True, "semantic": False},

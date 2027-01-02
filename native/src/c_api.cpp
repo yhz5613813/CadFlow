@@ -434,6 +434,15 @@ unsigned long long cadflow_union(
     });
 }
 
+unsigned long long cadflow_compound(
+    cad_session_t handle, const unsigned long long* shapes, size_t count) {
+    return cadflow::core::guarded([&] {
+        return with_session(handle, [&](Session& session) {
+            return cadflow::kernel::compound(session, shapes, count);
+        });
+    });
+}
+
 unsigned long long cadflow_intersect(
     cad_session_t handle, unsigned long long left, unsigned long long right) {
     return cadflow::core::guarded([&] {

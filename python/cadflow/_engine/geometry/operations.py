@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from numbers import Integral, Real
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union, cast
 from dataclasses import dataclass, asdict
 import math
@@ -35,7 +36,8 @@ from cadflow._engine.geometry.core import (
     use_coordinate_system,
 )
 from cadflow._engine.semantics.autotag import apply_tracking_tags_to_delta
-from cadflow._engine.foundation.expr import ScalarLike, evaluate_scalar, evaluate_value
+from cadflow._engine.foundation.expr import ScalarExprBase, ScalarLike, evaluate_scalar, evaluate_value
+from cadflow._engine.foundation.units import infer_dimension
 from cadflow._engine.workflow.graph import (
     attach_graph_node,
     attach_semantic_graph_node,
@@ -164,6 +166,7 @@ from cadflow._engine.geometry.kernel.ocp_surfaces import (
     fit_point_grid_surface,
     free_boundaries as free_boundaries_ocp,
     make_bezier_surface,
+    make_bspline_surface,
     make_filling_face,
     make_gordon_surface,
     make_loft_shell,
@@ -297,19 +300,25 @@ def _surface_local_point_grid(
 
 
 def make_bezier_surface_rface(
-    control_points: Sequence[Sequence[Sequence[float]]],
-    weights: Optional[Sequence[Sequence[float]]] = None,
+    control_points: Sequence[Sequence[Sequence[ScalarLike]]],
+    weights: Optional[Sequence[Sequence[ScalarLike]]] = None,
     *,
     tag_prefix: Optional[str] = None,
 ) -> Face:
     """Create a trimmed Face carrying a tensor-product Bezier surface."""
     try:
-        local_points = _surface_local_point_grid(control_points)
+        # Keep expressions for graph recording while the kernel receives
+        # the same validated numeric poles in the current coordinate system.
+        poles = [
+            [tuple(c if isinstance(c, ScalarExprBase) else float(c) for c in point) for point in row]
+            for row in control_points
+        ]
+        local_points = _surface_local_point_grid(poles)
         global_points = _surface_global_point_grid(local_points)
-        global_weights = (
-            None if weights is None else [list(map(float, row)) for row in weights]
-        )
-        if global_weights is not None:
+        recorded_weights = global_weights = None
+        if weights is not None:
+            recorded_weights = [[w if isinstance(w, ScalarExprBase) else float(w) for w in row] for row in weights]
+            global_weights = [list(map(float, row)) for row in recorded_weights]
             if len(global_weights) != len(local_points) or any(
                 len(row) != len(local_points[0]) for row in global_weights
             ):
@@ -327,8 +336,8 @@ def make_bezier_surface_rface(
                 result,
                 op="make_bezier_surface_rface",
                 params={
-                    "control_points": local_points,
-                    "weights": global_weights,
+                    "control_points": poles,
+                    "weights": recorded_weights,
                     "tag_prefix": tag_prefix,
                 },
                 tags={"primitive", "surface", "face"},
@@ -346,6 +355,143 @@ def make_bezier_surface_rface(
             how_to_fix=[
                 "Pass a rectangular finite grid with at least two rows and columns.",
                 "Use positive finite weights with the same dimensions as the grid.",
+            ],
+            error=e,
+        )
+
+
+def _fixed_surface_number(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+        raise ValueError("Expected a fixed finite number for the B-spline surface")
+    return float(value)
+
+
+def _bspline_surface_axis(
+    count: int, degree: int, knots: Sequence[float], mults: Sequence[int],
+) -> Tuple[int, List[float], List[int]]:
+    if isinstance(degree, bool) or not isinstance(degree, Integral) or not 1 <= degree < count:
+        raise ValueError("The degree must be a positive integer smaller than the pole count")
+    degree = int(degree)
+    values = [_fixed_surface_number(k) for k in knots]
+    multiplicities = list(mults)
+    if any(isinstance(m, bool) or not isinstance(m, Integral) for m in multiplicities):
+        raise ValueError("B-spline multiplicities must be integers")
+    unique, counts = _normalize_bspline_knots(
+        control_count=count, degree=degree, periodic=False, knots=values, multiplicities=multiplicities,
+    )
+    if not math.isfinite(unique[-1] - unique[0]):
+        raise ValueError("Expected a finite B-spline parameter interval")
+    if counts[0] != degree + 1 or counts[-1] != degree + 1 or any(m > degree for m in counts[1:-1]):
+        raise ValueError("Expected clamped ends and interior multiplicities at most the degree")
+    return degree, list(unique), list(counts)
+
+
+def _uv_sequence(value: Sequence) -> Sequence:
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, (Sequence, np.ndarray)):
+        raise ValueError("Expected a sequence for B-spline UV trim data")
+    return value
+
+
+def _bspline_uv_ring(
+    ring: Sequence[Sequence[float]], u_knots: Sequence[float], v_knots: Sequence[float],
+) -> List[Tuple[float, float]]:
+    vertices = []
+    for point in _uv_sequence(ring):
+        if len(_uv_sequence(point)) != 2:
+            raise ValueError("Each UV trim vertex must be a fixed (u, v) pair")
+        u, v = map(_fixed_surface_number, point)
+        if not (u_knots[0] <= u <= u_knots[-1] and v_knots[0] <= v <= v_knots[-1]):
+            raise ValueError("UV trim vertices must lie within the B-spline knot domain")
+        vertices.append((u, v))
+    if vertices and vertices[-1] == vertices[0]:
+        vertices.pop()
+    if len(vertices) < 3:
+        raise ValueError("A UV trim ring requires at least three vertices")
+    return vertices
+
+
+def make_bspline_surface_rface(
+    control_points: Sequence[Sequence[Sequence[ScalarLike]]],
+    *,
+    u_degree: int,
+    v_degree: int,
+    u_knots: Sequence[float],
+    v_knots: Sequence[float],
+    u_mults: Sequence[int],
+    v_mults: Sequence[int],
+    weights: Optional[Sequence[Sequence[ScalarLike]]] = None,
+    uv_outer: Optional[Sequence[Sequence[float]]] = None,
+    uv_holes: Optional[Sequence[Sequence[Sequence[float]]]] = None,
+    tag_prefix: Optional[str] = None,
+) -> Face:
+    """Create a clamped, nonperiodic B-spline or NURBS face with optional UV trims.
+
+    Supply local XYZ poles in mm and optional positive weights in [u][v]
+    order. Each axis uses distinct increasing knots with explicit multiplicities.
+    Pole coordinates and dimensionless weights may be scalar expressions.
+    Supply an outer polygon and/or hole polygons as fixed (u, v) pairs in
+    the original knot domain. Either winding is allowed and the closing
+    vertex is optional. Without uv_outer the full knot rectangle is used.
+    """
+    try:
+        poles = [
+            [tuple(c if isinstance(c, ScalarExprBase) else _fixed_surface_number(c) for c in point) for point in row]
+            for row in control_points
+        ]
+        global_points = _surface_global_point_grid(poles)
+        rows, columns = len(poles), len(poles[0])
+        u_degree, u_knots, u_mults = _bspline_surface_axis(rows, u_degree, u_knots, u_mults)
+        v_degree, v_knots, v_mults = _bspline_surface_axis(columns, v_degree, v_knots, v_mults)
+        numeric_weights = None
+        if weights is not None:
+            weights = [[w if isinstance(w, ScalarExprBase) else _fixed_surface_number(w) for w in row] for row in weights]
+            if len(weights) != rows or any(len(row) != columns for row in weights):
+                raise ValueError("B-spline weights must match the control-point grid")
+            for row in weights:
+                for weight in row:
+                    if isinstance(weight, ScalarExprBase):
+                        dimension = infer_dimension(weight)
+                        if dimension is not None and not dimension.is_dimensionless:
+                            raise ValueError("B-spline weights must be dimensionless")
+            numeric_weights = [list(map(float, row)) for row in weights]
+            if any(not math.isfinite(w) or w <= 0 for row in numeric_weights for w in row):
+                raise ValueError("B-spline weights must be positive finite values")
+        basis = dict(
+            u_degree=u_degree, v_degree=v_degree, u_knots=u_knots, v_knots=v_knots,
+            u_mults=u_mults, v_mults=v_mults,
+        )
+        trims: Dict[str, Any] = {}
+        if uv_outer is not None:
+            trims["uv_outer"] = _bspline_uv_ring(uv_outer, u_knots, v_knots)
+        if uv_holes is not None:
+            holes = [_bspline_uv_ring(ring, u_knots, v_knots) for ring in _uv_sequence(uv_holes)]
+            if holes:
+                trims["uv_holes"] = holes
+        face = make_bspline_surface(global_points, **basis, weights=numeric_weights, **trims)
+        if not BRepCheck_Analyzer(face).IsValid():
+            raise ValueError("The B-spline control net produced an invalid face")
+        result = Face(face)
+        area = result.get_area()
+        if not math.isfinite(area) or area <= 0:
+            raise ValueError("The B-spline face must have finite positive area")
+        _finalize_primitive_shape(
+            result,
+            # Old replay engines ignore new keywords on known operations.
+            # Give a trimmed face its own operation so they reject it intact.
+            op="make_trimmed_bspline_surface_rface" if trims else "make_bspline_surface_rface",
+            params={"control_points": poles, **basis, "weights": weights, **trims, "tag_prefix": tag_prefix},
+            tags={"primitive", "surface", "face"},
+        )
+        return cast(Face, _surface_tag_output(result, tag_prefix))
+    except Exception as e:
+        _wrap_public_api_error(
+            operation="make_bspline_surface_rface",
+            what_happened="Failed to create the B-spline surface face.",
+            possible_causes=["The control net is degenerate or the spline basis is inconsistent."],
+            how_to_fix=[
+                "Use a rectangular grid of finite XYZ poles and matching positive weights.",
+                "Supply increasing knots with clamped ends and multiplicities summing to pole count + degree + 1.",
+                "Use simple UV polygons with at least three fixed vertices in the knot domain.",
             ],
             error=e,
         )
@@ -843,7 +989,7 @@ def sew_faces_rshell(
                 op="sew_faces_rshell",
                 params={
                     "face_count": len(face_list),
-                    "tolerance": float(tolerance),
+                    "tolerance": tolerance,
                     "tag_prefix": tag_prefix,
                 },
                 input_shapes=face_list,
@@ -1224,12 +1370,18 @@ def _offset_point_expr(
     y_axis: Sequence[float],
     dx: ScalarLike,
     dy: ScalarLike,
+    *,
+    fixed_normal: bool,
 ) -> Tuple[ScalarLike, ScalarLike, ScalarLike]:
-    return (
-        center[0] + dx * float(x_axis[0]) + dy * float(y_axis[0]),
-        center[1] + dx * float(x_axis[1]) + dy * float(y_axis[1]),
-        center[2] + dx * float(x_axis[2]) + dy * float(y_axis[2]),
-    )
+    def coordinate(i: int) -> ScalarLike:
+        value = center[i]
+        if not fixed_normal or x_axis[i] != 0:
+            value = value + dx * float(x_axis[i])
+        if not fixed_normal or y_axis[i] != 0:
+            value = value + dy * float(y_axis[i])
+        return value
+
+    return coordinate(0), coordinate(1), coordinate(2)
 
 
 def _make_closed_profile_rwire(
@@ -4619,15 +4771,17 @@ def make_rectangle_rwire(
             raise ValueError("宽度和高度必须大于0")
 
         if get_active_session() is not None:
+            # A zero in a sampled symbolic normal need not persist across edits.
+            fixed_normal = all(type(component) in (int, float) for component in normal)
             normal_value = cast(Tuple[float, float, float], evaluate_value(normal))
             _, x_axis, y_axis = _orthonormal_plane_axes(normal_value)
             half_w = width / 2
             half_h = height / 2
             corners = [
-                _offset_point_expr(center, x_axis, y_axis, -half_w, -half_h),
-                _offset_point_expr(center, x_axis, y_axis, half_w, -half_h),
-                _offset_point_expr(center, x_axis, y_axis, half_w, half_h),
-                _offset_point_expr(center, x_axis, y_axis, -half_w, half_h),
+                _offset_point_expr(center, x_axis, y_axis, -half_w, -half_h, fixed_normal=fixed_normal),
+                _offset_point_expr(center, x_axis, y_axis, half_w, -half_h, fixed_normal=fixed_normal),
+                _offset_point_expr(center, x_axis, y_axis, half_w, half_h, fixed_normal=fixed_normal),
+                _offset_point_expr(center, x_axis, y_axis, -half_w, half_h, fixed_normal=fixed_normal),
             ]
             wire = _make_closed_profile_rwire(corners)
             return cast(
@@ -6516,7 +6670,17 @@ def rotate_shape(
 ) -> AnyShape:
     """Rotate a shape around an axis."""
     angle_value = evaluate_scalar(angle)
-    if angle_value == 0:
+    # A symbolic angle can move on replay even if its initial value is zero.
+    identity = angle_value == 0
+    if identity and get_active_session() is not None:
+        from cadflow._engine.foundation.expr import Const, Expr, Var
+
+        if isinstance(angle, Var):
+            identity = False
+        elif isinstance(angle, Expr):
+            identity = (angle.op == "mul" and any(isinstance(v, Const) and v.value == 0 for v in angle.args)
+                        or angle.op == "sub" and angle.args[0] is angle.args[1])
+    if identity:
         return shape
     else:
         try:
@@ -9739,13 +9903,14 @@ def twisted_sweep_rsolid(
 
 
 def linear_pattern_rsolidlist(
-    shape: AnyShape, direction: Tuple[float, float, float], count: int, spacing: float
+    shape: AnyShape, direction: Tuple[ScalarLike, ScalarLike, ScalarLike], count: int, spacing: ScalarLike
 ) -> List[Solid]:
     """Create a linear pattern of solids."""
     try:
         if count <= 0:
             raise ValueError("阵列数量必须大于0")
-        if spacing <= 0:
+        spacing_value = evaluate_value(spacing)
+        if spacing_value <= 0 or not math.isfinite(spacing_value):
             raise ValueError("阵列间距必须大于0")
 
         direction_value = cast(Tuple[float, float, float], evaluate_value(direction))
@@ -9756,24 +9921,47 @@ def linear_pattern_rsolidlist(
         local_direction = direction_array / direction_norm
 
         if get_active_session() is not None:
+            from cadflow._engine.foundation.expr import Expr, Var, sqrt
+
+            if not isinstance(spacing, (Var, Expr)):
+                spacing = float(spacing_value)
+            # A variable direction changes the norm too. Keep that dependency nonlinear.
+            variable_direction = any(isinstance(v, (Var, Expr)) for v in direction)
+            if variable_direction:
+                axes = tuple(v if isinstance(v, (Var, Expr)) else float(v) for v in direction)
+                norm = sqrt(sum(v * v for v in axes))
+                components = tuple(v / norm if v != 0 else 0.0 for v in axes)
+            else:
+                components = tuple(float(v) for v in local_direction)
+
             rv: List[Solid] = []
             for i in range(count):
-                offset = local_direction * (spacing * i)
-                translated_shape = translate_shape(
-                    shape, (float(offset[0]), float(offset[1]), float(offset[2]))
-                )
+                distance = spacing if i == 1 else spacing * i
+                vector = []
+                for v in components:
+                    if i == 0 or v == 0:
+                        vector.append(0.0)
+                    else:
+                        vector.append(distance if v == 1 else distance * v)
+                translated_shape = translate_shape(shape, tuple(vector))
+                # Keep the local spacing multiplier on the actual output, separate
+                # from replay data. A symbolic direction has no fixed multiplier.
+                factors = None if variable_direction else tuple(i * v for v in components)
+                translated_shape._set_runtime("design.linear_pattern", (i, factors))
                 translated_shape._apply_tag("solid.pattern.linear", propagate=False)
                 geo = dict(translated_shape.get_metadata("geo", {}))
                 geo["pattern"] = {"type": "linear", "index": i + 1}
                 translated_shape.set_metadata("geo", geo)
                 _attach_track_summary(translated_shape, op="linear_pattern")
                 rv.append(cast(Solid, translated_shape))
+            from cadflow.design import _record_pattern
+            _record_pattern(shape, rv, count, direction=direction, spacing=spacing, spacing_mm=spacing_value)
             return rv
 
         shapes = []
         with suspend_graph_recording():
             for i in range(count):
-                offset = local_direction * (spacing * i)
+                offset = local_direction * (spacing_value * i)
                 translated_shape = translate_shape(
                     shape, (float(offset[0]), float(offset[1]), float(offset[2]))
                 )
@@ -9852,6 +10040,8 @@ def radial_pattern_rsolidlist(
                 rotated_shape.set_metadata("geo", geo)
                 _attach_track_summary(rotated_shape, op="radial_pattern")
                 rv.append(cast(Solid, rotated_shape))
+            from cadflow.design import _record_pattern
+            _record_pattern(shape, rv, count, center=center, axis=axis, total_rotation_angle=total_rotation_angle)
             return rv
 
         with suspend_graph_recording():

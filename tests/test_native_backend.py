@@ -39,6 +39,64 @@ def test_native_primitives_and_properties() -> None:
 
 
 @requires_occt
+def test_interference_pairs_distinguishes_clearance_contact_and_partial_bores() -> None:
+    with cadflow.Model() as model, cadflow.Model() as other:
+        stock = model.box(12, 12, 6)
+        shaft = model.translate(model.cylinder(2, 10), 6, 6, -2)
+        through = model.cut(stock, model.translate(model.cylinder(2.5, 8), 6, 6, -1))
+        blind = model.cut(stock, model.translate(model.cylinder(2.5, 4), 6, 6, -1))
+        seated = model.translate(model.box(12, 12, 3), 0, 0, 6)
+        assert model.interference_pairs([through, shaft, seated]) == [(1, 2)]
+        assert model.interference_pairs([blind, shaft, seated]) == [(0, 1), (1, 2)]
+        assert model.interference_pairs([stock, stock]) == [(0, 1)]
+        assert model.interference_pairs([stock, model.translate(model.box(1, 1, 1), 2, 2, 2)]) == [(0, 1)]
+        with pytest.raises(ValueError, match="solid parts"):
+            model.interference_pairs([stock, model.faces(stock)[0]])
+        with pytest.raises(ValueError, match="this Model"):
+            model.interference_pairs([stock, other.box(1, 1, 1)])
+
+
+@requires_occt
+def test_preview_does_not_inflate_assembly_bounds() -> None:
+    with cadflow.Model() as model:
+        shaft = model.cylinder(9, 30)
+        pair = model.compound([shaft, model.translate(model.cylinder(8, 20), 23, 0, 0)])
+        before = pair.bbox, shaft.bbox
+        pair.preview_mesh_buffer(0.35)
+        assert pair.bbox == pytest.approx(before[0], abs=1e-6)
+        assert shaft.bbox == pytest.approx(before[1], abs=1e-6)
+
+
+@requires_occt
+def test_compound_keeps_seated_bodies_and_colors(tmp_path: Path) -> None:
+    with cadflow.Model() as model, cadflow.Model() as other:
+        face = model.face(model.polyline([(0, 0, 0), (10, 0, 0), (10, 8, 0), (0, 8, 0)], closed=True))
+        base = model.extrude(face, z=3)
+        tools = [model.translate(model.cylinder(1, 5), x, 4, -1) for x in (2, 8)]
+        plate = model.cut(base, model.compound(tools))
+        cap = model.translate(base, 0, 0, 3)
+        pair = model.compound((plate, cap))
+        assert pair.kind == "compound"
+        assert pair.volume == pytest.approx(480 - 6 * math.pi)
+        assert pair.design_record()["nodes"][-1]["op"] == "compound"
+        assert len(pair.design_record()["nodes"][-1]["inputs"]) == 2
+        path = tmp_path / "pair.step"
+        pair.export_step(str(path), colors=[(.3, .4, .5), (.9, .7, .1)])
+        restored = model.import_step(str(path))
+        assert restored.topology["solids"] == 2
+        assert restored.volume == pytest.approx(pair.volume)
+        assert path.read_bytes().count(b"STYLED_ITEM(") == 2
+        with pytest.raises(ValueError, match="one color"):
+            pair.export_step(str(path), colors=[(1, 0, 0)])
+        with pytest.raises(ValueError, match="sRGB"):
+            pair.export_step(str(path), colors=[(1, 0, 0), (2, 0, 0)])
+        with pytest.raises(ValueError, match="this Model"):
+            model.compound([base, other.box(2, 3, 4)])
+        with pytest.raises(RuntimeError, match="empty"):
+            model.compound([])
+
+
+@requires_occt
 def test_extended_occt_primitives_boolean_and_rotation() -> None:
     with cadflow.Model() as model:
         sphere = model.sphere(2)

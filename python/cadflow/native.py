@@ -188,6 +188,9 @@ def _configure(lib: C.CDLL) -> None:
     u64 = C.c_ulonglong
     f64 = C.c_double
     lib.cadflow_session_create.restype = handle
+    if hasattr(lib, "cadflow_compound"):
+        lib.cadflow_compound.argtypes = [handle, C.POINTER(u64), C.c_size_t]
+        lib.cadflow_compound.restype = u64
     lib.cadflow_session_destroy.argtypes = [handle]
     lib.cadflow_surface_face_metrics.argtypes = [
         handle, u64, C.POINTER(_SurfaceFaceMetrics)
@@ -783,6 +786,12 @@ class NativeSession:
 
     def cut(self, body: ShapeHandle, tool: ShapeHandle) -> ShapeHandle:
         return self._handle(self._lib.cadflow_cut(self._raw, self._id(body), self._id(tool)))
+
+    def compound(self, shapes: Sequence[ShapeHandle]) -> ShapeHandle:
+        if not hasattr(self._lib, "cadflow_compound"):
+            raise NativeError("Model.compound requires a CadFlow core with compound support")
+        ids, count = _u64_array([self._id(shape) for shape in shapes], "shapes")
+        return self._handle(self._lib.cadflow_compound(self._raw, ids, count))
 
     def union(self, left: ShapeHandle, right: ShapeHandle) -> ShapeHandle:
         return self._handle(self._lib.cadflow_union(self._raw, self._id(left), self._id(right)))

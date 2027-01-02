@@ -59,6 +59,7 @@ struct Shape {
         Mirror,
         Scale,
         Imported,
+        Compound,
     };
 
     Shape(

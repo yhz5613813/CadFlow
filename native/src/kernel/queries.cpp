@@ -323,12 +323,13 @@ Box3 bounding_box(const core::Session& session, ShapeId id) {
     const Shape& shape = core::get_shape(session, id);
 #ifdef CADFLOW_WITH_OCCT
     Bnd_Box native_box;
-    // For unmeshed spline faces Add may report the control hull, and after
-    // meshing it may report a different box. Measure the actual surface.
-    if (shape.native.ShapeType() == TopAbs_FACE || shape.native.ShapeType() == TopAbs_SHELL) {
+    // Use geometry for sheets and multi-body exports. A viewer may mesh the
+    // shared faces between the original measurement and the STEP readback.
+    if (shape.native.ShapeType() == TopAbs_FACE || shape.native.ShapeType() == TopAbs_SHELL ||
+        shape.native.ShapeType() == TopAbs_COMPOUND) {
         BRepBndLib::AddOptimal(shape.native, native_box, false, false);
     } else {
-        BRepBndLib::Add(shape.native, native_box, true);
+        BRepBndLib::Add(shape.native, native_box, false);
     }
     Box3 output;
     native_box.Get(
@@ -525,6 +526,7 @@ const char* kind(const Shape& shape) {
     case Shape::Kind::Mirror: return "mirror";
     case Shape::Kind::Scale: return "scale";
     case Shape::Kind::Imported: return "imported";
+    case Shape::Kind::Compound: return "compound";
     }
     return "unknown";
 }

@@ -8,6 +8,8 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
@@ -20,6 +22,26 @@ namespace cadflow::kernel {
 
 using core::Shape;
 using core::ShapeId;
+
+ShapeId compound(core::Session& session, const ShapeId* shapes, size_t count) {
+    if (!shapes || count == 0) {
+        throw std::invalid_argument("compound needs at least one shape");
+    }
+#ifdef CADFLOW_WITH_OCCT
+    BRep_Builder builder;
+    TopoDS_Compound group;
+    builder.MakeCompound(group);
+    for (size_t i = 0; i < count; ++i) {
+        builder.Add(group, core::get_shape(session, shapes[i]).native);
+    }
+    Shape output {Shape::Kind::Compound};
+    output.inputs.assign(shapes, shapes + count);
+    output.native = group;
+    return core::store(session, std::move(output));
+#else
+    throw std::runtime_error("compound requires the OCCT backend");
+#endif
+}
 
 ShapeId boolean_operation(
     core::Session& session, Shape::Kind kind, ShapeId left, ShapeId right) {

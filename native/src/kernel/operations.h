@@ -4,6 +4,8 @@
 
 namespace cadflow::kernel {
 
+core::ShapeId compound(core::Session& session, const core::ShapeId* shapes, size_t count);
+
 core::ShapeId boolean_operation(
     core::Session& session,
     core::Shape::Kind kind,

@@ -3396,7 +3396,7 @@ def _record(fn):
         values = bound.arguments
         del values["self"]
         # Iterables such as closed_wire generators must be consumed exactly once.
-        for key in ("curves", "profiles", "guides", "faces", "edges", "edge_indices"):
+        for key in ("curves", "profiles", "guides", "faces", "edges", "edge_indices", "shapes"):
             if key in values and values[key] is not None:
                 values[key] = tuple(values[key])
         # A custom delegate can replace a pole for the duration of the call

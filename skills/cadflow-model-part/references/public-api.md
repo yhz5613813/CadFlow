@@ -99,6 +99,79 @@ mirrored = model.mirror(shape, normal=(1, 0, 0), origin=(0, 0, 0))
 scaled = model.scale(shape, factor=2.0, center=(0, 0, 0))
 ```
 
+## Hollow members and local sections
+
+Use world-space section centers. Project `x_dir` onto the cross section to
+orient the width (same convention as Workplane). Optional plane normals cut
+through the endpoints in either sign. Omit them for square ends.
+
+```python
+run, rise, w, h, t = 40, 30, 10, 8, 1
+end = (run, 0, rise)
+brace = cad.stdlib.rectangular_tube(model, (0, 0, 0), end, w, h, t,
+                                    x_dir=(0, 1, 0), start_normal=(0, 0, 1), end_normal=(1, 0, 0))
+mid = cad.inspection.section(model, brace, (run / 2, 0, rise / 2), end)
+assert len(model.subshapes(mid, 5)) == 2  # outer and inner wires
+assert abs(mid.area - (w*h - (w-2*t)*(h-2*t))) < 1e-6
+stop = model.translate(model.box(5, 40, 40), run, -20, rise-20)
+rim = cad.inspection.section(model, brace, end, (1, 0, 0))
+assert model.intersect(rim, stop).area > 0 and model.intersect(brace, stop).volume < 1e-6
+```
+
+`section(model, part, point, normal)` returns a planar Shape for that part
+only. Sample a straight section away from holes. For a full joint compare the
+contact area with the intended rim area. Zero distance alone includes edge contact.
+
+## Fasteners and separate parts
+
+For a fixed multi-body STEP, use shapes from one model. Omitted extrusion axes
+default to zero. A compound preserves contact and individual solid identities.
+A compound does not solve joint constraints or check interference.
+
+For manual placement with `cad.fastener.bolt`, cut any required clearance holes
+before positioning the bolt. With `cad.fastener.through_bolt`, pass the intended
+**undrilled** single-solid targets. The helper drills each one and returns the
+modified parts and a separate, positioned bolt.
+
+```python
+width, thickness = 24, 8
+plate = model.box(width, width, thickness)
+cap = model.translate(model.box(width, width, 4), 0, 0, thickness)
+drilled, bolt = cad.fastener.through_bolt(
+    model, {"plate": plate, "cap": cap}, seat=(width/2, width/2, 0), axis=(0, 0, 1),
+    diameter=6, length=thickness+6, hole_diameter=7, head_style="hex")
+assembly = model.group({**drilled, "bolt": bolt})
+assert assembly.validate().ok and assembly.topology["solids"] == 3
+assembly.export_step("assembly.step", colors={
+    "plate": (0.5, 0.6, 0.7), "cap": (0.3, 0.5, 0.6), "bolt": (0.9, 0.7, 0.1)})
+```
+
+The axis points from the head seat to the tip. The helper checks full cylindrical
+material in each pierced layer, shank reach, one valid solid per drilled part, bolt interference
+and positive bearing area on at least one target. It leaves the inputs unchanged.
+Check adjacent parts separately. Use `hex` or `cylindrical` on normal-entry
+faces. For countersinks, sloped holes or existing bores use explicit tools and
+`cad.fastener.bolt` with your own placement and contact checks.
+
+For `model.group`, supply an sRGB triplet in [0, 1] for every direct component
+name as shown above. Groups and compounds also accept a sequence of triplets
+in solid traversal order. Colors are optional. Reopen the STEP to check solid
+count and volume.
+
+Use `cad.fastener` for native shapes. The legacy `cad.std.fastener.make_bolt_rsolid`
+returns a legacy Solid. Choose `hex`, `cylindrical` or `countersunk` explicitly.
+The head ends at Z=0 and the smooth shank runs to +length, excluding the head
+even for countersunk bolts. Override estimated `head_width` (across flats or
+diameter) and `head_height` when known. `cad.fastener.nut(model, diameter, width, height)`
+uses bore diameter and width across flats. `cad.fastener.washer(model, inner_diameter,
+outer_diameter, thickness)` and the nut start at Z=0 and extend along +Z.
+Rotate and translate each part to its seat. These simplified shapes specify
+no threads, material, grade or finish.
+
+For a placed list of solid parts, `model.interference_pairs(parts)` returns
+zero-based index pairs that share solid material. Boundary contact is allowed.
+An empty result does not establish that the intended joints are connected.
+
 ## Sketch boundary
 
 ```python

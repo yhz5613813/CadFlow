@@ -286,6 +286,9 @@ CADFLOW_API unsigned long long cadflow_cut(
     cad_session_t session, unsigned long long body, unsigned long long tool);
 CADFLOW_API unsigned long long cadflow_union(
     cad_session_t session, unsigned long long left, unsigned long long right);
+/* Keep each input in its supplied position, without fusing touching faces. */
+CADFLOW_API unsigned long long cadflow_compound(
+    cad_session_t session, const unsigned long long* shapes, size_t count);
 CADFLOW_API unsigned long long cadflow_intersect(
     cad_session_t session, unsigned long long left, unsigned long long right);
 CADFLOW_API unsigned long long cadflow_translate(
